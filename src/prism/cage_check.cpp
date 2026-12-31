@@ -1,4 +1,5 @@
 #include "cage_check.hpp"
+#include <stdexcept>
 
 #include <igl/facet_components.h>
 #include <igl/triangle_triangle_adjacency.h>
@@ -324,6 +325,8 @@ void prism::cage_check::initial_trackee_reconcile(PrismCage &pc, double distorti
     }
     if (track.empty()) {
       spdlog::dump_backtrace();
-      spdlog::error("Reconcile Empty: {}", f); exit(1);}
+      spdlog::error("Reconcile Empty: {}", f);
+      throw std::runtime_error("reconcile produced an empty track");
+    }
   }
 }

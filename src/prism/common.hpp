@@ -5,8 +5,12 @@
 #include <algorithm>
 #include <array>
 #include <type_traits>
+#include <atomic>
+#include <chrono>
 #include <map>
+#include <random>
 #include <set>
+#include <string>
 #include <vector>
 /////////////////////////////////////////////
 // TypeDefs
@@ -22,6 +26,24 @@ using Vec2d = Eigen::RowVector2d;
 using Vec3d = Eigen::RowVector3d;
 using Vec3i = std::array<int, 3>;
 using Vec4i = std::array<int, 4>;
+
+namespace prism {
+// Unique sibling path for atomic write-then-rename output and for debug
+// dumps, so parallel batch workers sharing a directory/CWD do not collide
+// on fixed names such as "temp.h5" / "debug_query.h5". The result lives in
+// the same directory as `path`, which keeps the final rename on one
+// filesystem (hence atomic on POSIX).
+inline std::string unique_temp_sibling_path(const std::string &path) {
+  static std::atomic<unsigned long long> counter{0};
+  static thread_local std::mt19937_64 rng(
+      std::random_device{}() ^
+      static_cast<unsigned long long>(
+          std::chrono::steady_clock::now().time_since_epoch().count()));
+  return path + ".tmp-" +
+         std::to_string(counter.fetch_add(1, std::memory_order_relaxed)) +
+         "-" + std::to_string(rng());
+}
+}  // namespace prism
 
 /////////////////////////////////////////////
 // Prism Split A/B

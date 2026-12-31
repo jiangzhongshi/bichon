@@ -1,4 +1,5 @@
 #include "extraction.hpp"
+#include <stdexcept>
 
 #include <prism/geogram/AABB.hpp>
 #include <igl/boundary_facets.h>
@@ -112,7 +113,11 @@ bool shell_shrinker(const RowMatd& mV, const RowMati& mF,
 
 bool shell_extraction(PrismCage& pc, bool base) {
   std::vector<bool> intersection_candidates(pc.F.size(), true);
-  while (true) {
+  // Hard cap: every round splits faces, so a non-converging extraction
+  // otherwise grows the mesh (and runtime) without bound.
+  for (int round = 0;; round++) {
+    if (round >= 1000)
+      throw std::runtime_error("shell_extraction did not converge");
     RowMatd mV, mTop;
     RowMati mF;
 
@@ -142,7 +147,11 @@ bool shell_extraction(PrismCage& pc, bool base) {
       colors[f] = 2;
     }
     RowMati edge_vert(mF.rows(), 3);
-    while (true) {
+    // Each round turns at least one green face red or finishes, so
+    // mF.rows()+1 rounds always suffice; cap guards against colouring bugs.
+    for (int colour_round = 0;; colour_round++) {
+      if (colour_round > mF.rows() + 1)
+        throw std::runtime_error("extraction colouring did not converge");
       prism::local::red_green_coloring(mF, FF, colors);
       // see if greens are splittable
       std::vector<int> nonsplittables;
@@ -167,7 +176,7 @@ bool shell_extraction(PrismCage& pc, bool base) {
         auto mid = pc.ref.aabb->segment_query(newloc[0], newloc[2]);
         if (!mid) {
           spdlog::error("Intersection Failed,");
-          exit(1);
+          throw std::runtime_error("segment query failed in extraction");
         }
         newloc[1] = mid.value();
         pc.base.push_back(newloc[0]);

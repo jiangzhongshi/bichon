@@ -1,5 +1,6 @@
 ################################################################################
-cmake_minimum_required(VERSION 2.6.3)
+# (Was 2.6.3, which modern CMake rejects outright.)
+cmake_minimum_required(VERSION 3.9)
 ################################################################################
 # See comments and discussions here:
 # http://stackoverflow.com/questions/5088460/flags-to-enable-thorough-and-verbose-g-warnings

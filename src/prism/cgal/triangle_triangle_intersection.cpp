@@ -1,4 +1,5 @@
 #include "triangle_triangle_intersection.hpp"
+#include <stdexcept>
 
 #include <CGAL/Exact_predicates_inexact_constructions_kernel.h>
 #include <gmp.h>
@@ -32,8 +33,7 @@ bool segment_triangle_overlap(const std::array<Vec3d, 2> &seg,
   if (t0.is_degenerate()) {
     spdlog::debug("degenerate triangle");
     spdlog::dump_backtrace();
-    exit(1);
-    return false;
+    throw std::runtime_error("degenerate triangle in intersection test");
   }
   return CGAL::do_intersect(t0, s0);
 }

@@ -1,4 +1,6 @@
 #include <igl/vertex_triangle_adjacency.h>
+#include <stdexcept>
+#include <cstddef>
 #include <spdlog/fmt/bundled/ranges.h>
 #include <spdlog/fmt/ostr.h>
 #include <spdlog/spdlog.h>
@@ -136,7 +138,13 @@ int prism::local::zig_collapse_pass(PrismCage &pc, RemeshOptions &option) {
   std::vector<int> rejections_steps(16, 0);
   // pop
   int global_tick = 0;
+  // Hard cap: neighbour re-pushes are legitimate,
+  // unbounded cycling is not (batch hang).
+  const std::size_t queue_cap_139 = 1000 * (queue.size() + 1024);
+  std::size_t queue_iters_139 = 0;
   while (!queue.empty()) {
+    if (++queue_iters_139 > queue_cap_139)
+      throw std::runtime_error("remesh queue exceeded iteration cap");
     auto [l, f, e, v0, v1, ignore] = queue.top();
     l = std::abs(l);
     queue.pop();
@@ -434,7 +442,13 @@ int prism::local::zig_split_pass(PrismCage &pc,
       V.size(), Eigen::Map<RowMati>(F[0].data(), F.size(), 3), VF, VFi);
   std::vector<int> rejections_steps(16, 0);
   int global_tick = 0;
+  // Hard cap: neighbour re-pushes are legitimate,
+  // unbounded cycling is not (batch hang).
+  const std::size_t queue_cap_435 = 1000 * (queue.size() + 1024);
+  std::size_t queue_iters_435 = 0;
   while (!queue.empty()) {
+    if (++queue_iters_435 > queue_cap_435)
+      throw std::runtime_error("remesh queue exceeded iteration cap");
     auto [l, f0, e0, u0, u1] = queue.top();
     queue.pop();
     if (f0 == -1 || FF[f0][e0] == -1)

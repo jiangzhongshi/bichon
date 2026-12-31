@@ -5,11 +5,14 @@
 
 #include <CLI/CLI.hpp>
 #include <filesystem>
+#include <iostream>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 
-void feature_and_curve(std::string filename, std::string fgname,
-                       std::string ser_file, nlohmann::json config);
+// Returns 0 on success, nonzero on any pipeline failure (see
+// pipeline_schedules.cpp). Exceptions are also possible; main catches them.
+int feature_and_curve(std::string filename, std::string fgname,
+                      std::string ser_file, nlohmann::json config);
 
 auto dict_to_option(nlohmann::json &config, CLI::App &program) -> void {
   for (auto &[cmd, subopt] : config.items()) {
@@ -91,20 +94,35 @@ int main(int argc, char **argv) {
       {"smooth_iter", 4},
       {"energy_threshold", 100},
   };
-  dict_to_option(config, program);
+  // Batch contract: exit 0 only when the pipeline actually produced its
+  // output. Pipeline failures return nonzero and library exceptions are
+  // caught here instead of terminating the process (or, worse, being
+  // swallowed into a silent exit 0 with stale/missing output).
+  try {
+    dict_to_option(config, program);
+    CLI11_PARSE(program, argc, argv);
 
-  program.callback([&]() {
     filename = std::filesystem::path(input_file).filename().string();
     if (log_dir != "") {
+      std::filesystem::create_directories(log_dir);
       auto file_logger = spdlog::basic_logger_mt(
           "cumin", log_dir + "/" + filename + suffix + ".log");
       spdlog::set_default_logger(file_logger);
     }
     spdlog::flush_on(spdlog::level::info);
     spdlog::info("{}", config.dump());
-    feature_and_curve(input_file, feature_graph_file,
-                      output_dir + "/" + filename + suffix + ".h5", config);
-  });
-
-  CLI11_PARSE(program, argc, argv);
+    const int status = feature_and_curve(
+        input_file, feature_graph_file,
+        output_dir + "/" + filename + suffix + ".h5", config);
+    if (status != 0)
+      spdlog::error("Pipeline failed with status {}", status);
+    return status;
+  } catch (const std::exception &e) {
+    std::cerr << "error: " << e.what() << std::endl;
+    spdlog::error("Unhandled exception: {}", e.what());
+    return 1;
+  } catch (...) {
+    std::cerr << "error: unknown exception" << std::endl;
+    return 1;
+  }
 }

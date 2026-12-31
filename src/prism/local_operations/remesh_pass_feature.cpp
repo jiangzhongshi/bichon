@@ -1,4 +1,6 @@
 #include <igl/doublearea.h>
+#include <stdexcept>
+#include <cstddef>
 #include <igl/facet_components.h>
 #include <igl/vertex_triangle_adjacency.h>
 #include <spdlog/fmt/bundled/ranges.h>
@@ -134,7 +136,13 @@ auto populate_tracker_shells(const std::vector<Vec3i> &FF,
   std::set<int> shells;  //(old_fids.begin(), old_fids.end());
   std::queue<int> Q;
   for (auto f : old_fids) Q.push(f);
+  // Hard cap: neighbour re-pushes are legitimate,
+  // unbounded cycling is not (batch hang).
+  const std::size_t Q_cap_137 = 10 * (FF.size() + Q.size() + 1024);
+  std::size_t Q_iters_137 = 0;
   while (!Q.empty()) {
+    if (++Q_iters_137 > Q_cap_137)
+      throw std::runtime_error("remesh queue exceeded iteration cap");
     auto fi = Q.front();
     Q.pop();
     auto it = shells.lower_bound(fi);
@@ -267,7 +275,13 @@ int feature_collapse_pass(PrismCage &pc, RemeshOptions &option) {
     };
   std::vector<int> rejections_steps(16, 0);
   int global_tick = 0;
+  // Hard cap: neighbour re-pushes are legitimate,
+  // unbounded cycling is not (batch hang).
+  const std::size_t queue_cap_270 = 1000 * (queue.size() + 1024);
+  std::size_t queue_iters_270 = 0;
   while (!queue.empty()) {
+    if (++queue_iters_270 > queue_cap_270)
+      throw std::runtime_error("remesh queue exceeded iteration cap");
     auto [l, f, e, v0, v1, ignore] = queue.top();
     queue.pop();
     if (f == -1 || FF[f][e] == -1) continue;  // skip collapsed
@@ -322,7 +336,7 @@ int feature_collapse_pass(PrismCage &pc, RemeshOptions &option) {
       spdlog::trace("newseg {}", newseg);
       spdlog::trace("seg1 {}", seg1->second.second);
       spdlog::dump_backtrace();
-      exit(1);
+      throw std::runtime_error("feature chain segments do not join");
     }
     assert(newseg.back() == seg1->second.second.front());
     newseg.insert(newseg.end(), seg1->second.second.begin() + 1,
@@ -623,7 +637,13 @@ int feature_split_pass(PrismCage &pc, prism::local::RemeshOptions &option) {
       V.size(), Eigen::Map<RowMati>(F[0].data(), F.size(), 3), VF, VFi);
   std::vector<int> rejections_steps(16, 0);
   int global_tick = 0;
+  // Hard cap: neighbour re-pushes are legitimate,
+  // unbounded cycling is not (batch hang).
+  const std::size_t queue_cap_624 = 1000 * (queue.size() + 1024);
+  std::size_t queue_iters_624 = 0;
   while (!queue.empty()) {
+    if (++queue_iters_624 > queue_cap_624)
+      throw std::runtime_error("remesh queue exceeded iteration cap");
     auto [l, f0, e0, u0, u1] = queue.top();
     queue.pop();
     if (f0 == -1 || FF[f0][e0] == -1) continue;  // skip boundary

@@ -1,4 +1,6 @@
 #include <igl/boundary_facets.h>
+#include <stdexcept>
+#include <cstddef>
 #include <spdlog/fmt/bundled/ranges.h>
 #include <spdlog/fmt/ostr.h>
 #include <spdlog/spdlog.h>
@@ -180,7 +182,13 @@ int prism::local::wildcollapse_pass(PrismCage &pc, RemeshOptions &option) {
   // pop
   int global_tick = 0;
   RowMati timestamp = RowMati::Zero(F.size(), 3);
+  // Hard cap: neighbour re-pushes are legitimate,
+  // unbounded cycling is not (batch hang).
+  const std::size_t queue_cap_183 = 1000 * (queue.size() + 1024);
+  std::size_t queue_iters_183 = 0;
   while (!queue.empty()) {
+    if (++queue_iters_183 > queue_cap_183)
+      throw std::runtime_error("remesh queue exceeded iteration cap");
     auto [l, f, e, v0, v1, tick] = queue.top();
     l = std::abs(l);
     queue.pop();

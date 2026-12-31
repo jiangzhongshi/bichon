@@ -1,4 +1,6 @@
 #include "remesh_pass.hpp"
+#include <stdexcept>
+#include <cstddef>
 
 #include <igl/boundary_facets.h>
 #include <igl/doublearea.h>
@@ -157,7 +159,13 @@ void wildflip_pass(PrismCage &pc, const RemeshOptions &option) {
   RowMati timestamp = RowMati::Zero(F.size(), 3);
   std::vector<int> rejection_steps(8, 0);
   // pop
+  // Hard cap: neighbour re-pushes are legitimate,
+  // unbounded cycling is not (batch hang).
+  const std::size_t queue_cap_160 = 1000 * (queue.size() + 1024);
+  std::size_t queue_iters_160 = 0;
   while (!queue.empty()) {
+    if (++queue_iters_160 > queue_cap_160)
+      throw std::runtime_error("remesh queue exceeded iteration cap");
     auto [l, f, e, u0, u1, tick] = queue.top();
     queue.pop();
     if (f == -1 || FF[f][e] == -1) continue;  // skip boundary
@@ -294,7 +302,13 @@ int wildsplit_pass(PrismCage &pc, RemeshOptions &option) {
   std::vector<int> rejections_steps(16, 0);
   int global_tick = 0;
   // pop
+  // Hard cap: neighbour re-pushes are legitimate,
+  // unbounded cycling is not (batch hang).
+  const std::size_t queue_cap_297 = 1000 * (queue.size() + 1024);
+  std::size_t queue_iters_297 = 0;
   while (!queue.empty()) {
+    if (++queue_iters_297 > queue_cap_297)
+      throw std::runtime_error("remesh queue exceeded iteration cap");
     auto [l, f0, e0, u0, u1] = queue.top();
     queue.pop();
     if (skip_edges.find({u0, u1}) != skip_edges.end()) continue;

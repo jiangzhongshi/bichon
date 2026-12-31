@@ -1,4 +1,5 @@
 #include "cage_utils.hpp"
+#include <stdexcept>
 
 #include <igl/adjacency_list.h>
 #include <igl/boundary_facets.h>
@@ -82,7 +83,7 @@ bool prism::cage_utils::all_volumes_are_positive(const std::vector<Vec3d> &base,
                           .format(Eigen::IOFormat(Eigen::FullPrecision)));
       }
       spdlog::error("Error in main: volume negative");
-      exit(1);
+      throw std::runtime_error("negative prism volume");
     }
   }
   return true;
@@ -97,7 +98,7 @@ bool prism::cage_utils::most_visible_normals(const RowMatd &V, const RowMati &F,
   igl::per_face_normals_stable(V, F, FN);
   if (FN.hasNaN()) {
     spdlog::error("libigl nan");
-    exit(1);
+    throw std::runtime_error("NaN face normals from libigl");
   } 
  {
   VN.setZero();
@@ -128,7 +129,7 @@ bool prism::cage_utils::most_visible_normals(const RowMatd &V, const RowMati &F,
 #endif
     if (normal.hasNaN()) {
       spdlog::error("CGAL VN{} nan", v);
-      exit(1);
+      throw std::runtime_error("NaN vertex normal from QP");
     }
     if (normal.norm() < 1e-1) {
       omni_saddle.insert(v);
@@ -179,7 +180,7 @@ std::vector<double> prism::cage_utils::volume_extrude_steps(
       spdlog::dump_backtrace();
       spdlog::error("pos-check during {}: alpha too small {}",
                    outward ? "Out" : "In", alpha);
-      exit(1);
+      throw std::runtime_error("extrusion step underflowed");
     }
   };
 
@@ -284,7 +285,8 @@ void prism::cage_utils::iterative_retract_normal(
                       V.row(v0).format(Eigen::IOFormat(Eigen::FullPrecision)),
                       V.row(v1).format(Eigen::IOFormat(Eigen::FullPrecision)),
                       V.row(v2).format(Eigen::IOFormat(Eigen::FullPrecision)));
-        exit(1);
+        throw std::runtime_error(
+            "normal retraction reached minimum step while still colliding");
       }
     }
     if (!all_clean) {
@@ -692,7 +694,13 @@ bool prism::cage_utils::safe_shrink(const std::vector<Vec3d> &mid,
   vec2eigen(top, mT);
   vec2eigen(vecF, mF);
   std::vector<std::pair<int, int>> pairs;
-  while (true) {
+  // Each iteration halves the offending vertices toward mid, so ~100
+  // iterations exhaust double precision; beyond that it is stuck (e.g.
+  // vertices already at mid) and must fail loudly instead of hanging a
+  // batch worker forever.
+  for (int iter = 0;; iter++) {
+    if (iter >= 100)
+      throw std::runtime_error("safe_shrink did not converge");
     prism::geogram::AABB tree(mT, mF);
     pairs.clear();
     tree.self_intersections(pairs);

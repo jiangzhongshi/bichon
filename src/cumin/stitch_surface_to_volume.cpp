@@ -1,4 +1,5 @@
 #include "stitch_surface_to_volume.hpp"
+#include <stdexcept>
 
 #include <fmt/ostream.h>
 #include <stdexcept>
@@ -166,8 +167,7 @@ bool prism::curve::stitch_surface_to_volume(
                 helper.volume_data.vol_jac_bern_from_lagr)) {
         spdlog::critical("blocked by recursive {}A", i);
         spdlog::info(nodes);
-        exit(1);
-        return false;
+        throw std::runtime_error("stitched tet fails inversion check");
       }
     }
   }

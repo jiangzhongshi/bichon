@@ -1,4 +1,5 @@
 #include "curve_utils.hpp"
+#include <stdexcept>
 
 #include <igl/Hit.h>
 #include <igl/boundary_facets.h>
@@ -385,7 +386,10 @@ void sample_hit_discrete(
       [&]() {
         spdlog::dump_backtrace();
         spdlog::error("h[{}] = {}", i, f);
-        H5Easy::File file("debug_query.h5", H5Easy::File::Overwrite);
+        auto debug_path =
+            prism::unique_temp_sibling_path("debug_query.h5");
+        spdlog::warn("debug dump: {}", debug_path);
+        H5Easy::File file(debug_path, H5Easy::File::Overwrite);
         RowMatd mbase, mtop, mmid;
         RowMati mF;
         vec2eigen(base, mbase);
@@ -444,7 +448,7 @@ void sample_hit(const std::vector<Vec3d> &base, const std::vector<Vec3d> &mid,
             spdlog::warn("debugging predicate save {}", __FILE__);
           }();
           spdlog::error("wrong Predicate");
-          exit(1);
+          throw std::runtime_error("wrong predicate in curve query");
         }
         prism::intersections::segment_triangle_hit_cgal(seg_query, tri, hit);
         hit.id = f;
@@ -471,7 +475,10 @@ void sample_hit(const std::vector<Vec3d> &base, const std::vector<Vec3d> &mid,
     if (!q) {
       [&]() {
         spdlog::dump_backtrace();
-        H5Easy::File file("debug_query.h5", H5Easy::File::Overwrite);
+        auto debug_path =
+            prism::unique_temp_sibling_path("debug_query.h5");
+        spdlog::warn("debug dump: {}", debug_path);
+        H5Easy::File file(debug_path, H5Easy::File::Overwrite);
         RowMatd mbase, mtop;
         RowMati mF;
         vec2eigen(base, mbase);
@@ -707,7 +714,9 @@ void prism::curve::HelperTensors::init(int tri_order, int level) {
         "The file for (high order) helper matrices are not present. \
      Try to use `python/cumin_datagen.py` to generate them for higher order meshes. \
       Program Aborting!");
-    exit(1);
+    throw std::runtime_error(
+        "helper matrices for high-order meshes are missing");
+
   }
   RowMatd bern_from_lagr_o9, bern_from_lagr_o4;
   RowMati codecs_o4_bc, codecs_o9_bc;

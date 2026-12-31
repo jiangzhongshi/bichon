@@ -1,4 +1,6 @@
 #include "high_order_optimization.hpp"
+#include <stdexcept>
+#include <cstddef>
 
 #include <igl/boundary_facets.h>
 #include <igl/tet_tet_adjacency.h>
@@ -698,7 +700,13 @@ int cutet_collapse(RowMatd &lagr, RowMati &p4T, double stop_energy) {
 
   // Collapsing starts
   auto cnt_suc = 0;
+  // Hard cap: neighbour re-pushes are legitimate,
+  // unbounded cycling is not (batch hang).
+  const std::size_t ec_queue_cap_701 = 1000 * (ec_queue.size() + 1024);
+  std::size_t ec_queue_iters_701 = 0;
   while (!ec_queue.empty()) {
+    if (++ec_queue_iters_701 > ec_queue_cap_701)
+      throw std::runtime_error("remesh queue exceeded iteration cap");
     auto [e, old_weight] = ec_queue.top();
     ec_queue.pop();
     //
@@ -961,7 +969,13 @@ int cutet_swap(RowMatd &lagr, RowMati &p4T, double stop_energy) {
   edges.clear();
 
   int cnt_suc = 0;
+  // Hard cap: neighbour re-pushes are legitimate,
+  // unbounded cycling is not (batch hang).
+  const std::size_t es_queue_cap_964 = 1000 * (es_queue.size() + 1024);
+  std::size_t es_queue_iters_964 = 0;
   while (!es_queue.empty()) {
+    if (++es_queue_iters_964 > es_queue_cap_964)
+      throw std::runtime_error("remesh queue exceeded iteration cap");
     auto [e, old_weight] = es_queue.top();
     es_queue.pop();
     auto [v1_id, v2_id] = e;
@@ -1141,7 +1155,13 @@ int edge_collapsing(RowMatd &lagr, RowMati &p4T, double stop_energy) {
 
   // Collapsing starts
   auto cnt_suc = 0;
+  // Hard cap: neighbour re-pushes are legitimate,
+  // unbounded cycling is not (batch hang).
+  const std::size_t ec_queue_cap_1144 = 1000 * (ec_queue.size() + 1024);
+  std::size_t ec_queue_iters_1144 = 0;
   while (!ec_queue.empty()) {
+    if (++ec_queue_iters_1144 > ec_queue_cap_1144)
+      throw std::runtime_error("remesh queue exceeded iteration cap");
     auto [e, old_weight] = ec_queue.top();
     ec_queue.pop();
     //
@@ -1463,7 +1483,13 @@ int edge_swapping(RowMatd &lagr, RowMati &p4T, double stop_energy) {
   };
 
   int cnt_suc = 0;
+  // Hard cap: neighbour re-pushes are legitimate,
+  // unbounded cycling is not (batch hang).
+  const std::size_t es_queue_cap_1466 = 1000 * (es_queue.size() + 1024);
+  std::size_t es_queue_iters_1466 = 0;
   while (!es_queue.empty()) {
+    if (++es_queue_iters_1466 > es_queue_cap_1466)
+      throw std::runtime_error("remesh queue exceeded iteration cap");
     std::array<int, 2> e = es_queue.top().v_ids;
     double old_weight = es_queue.top().weight;
     es_queue.pop();

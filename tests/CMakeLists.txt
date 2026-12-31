@@ -11,7 +11,12 @@ if (NOT TARGET doctest)
   target_include_directories(doctest SYSTEM INTERFACE ${PRISM_EXTERNAL}/doctest/doctest/)
 endif()
 
-set(CMAKE_MODULE_PATH "${PRISM_EXTERNAL}/sanitizers-cmake/cmake" ${CMAKE_MODULE_PATH})
+# Only add the sanitizers-cmake module path when it was actually
+# downloaded; a missing directory here used to poison later find_package
+# calls with a nonexistent search path.
+if(EXISTS "${PRISM_EXTERNAL}/sanitizers-cmake/cmake")
+  set(CMAKE_MODULE_PATH "${PRISM_EXTERNAL}/sanitizers-cmake/cmake" ${CMAKE_MODULE_PATH})
+endif()
 
 
 

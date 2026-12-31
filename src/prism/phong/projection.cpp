@@ -1,4 +1,5 @@
 #include "projection.hpp"
+#include <stdexcept>
 
 #include <igl/barycentric_coordinates.h>
 #include <igl/ray_mesh_intersect.h>
@@ -43,7 +44,7 @@ bool prism::phong::phong_projection(const std::array<Vec3d, 6> &stacked_V,
       tuple[2] = sol[2];
       if (std::isnan(tuple[0]) || std::isnan(tuple[1])) {
         spdlog::error("tup Bary");
-        exit(1);
+        throw std::runtime_error("NaN barycentric coordinates in projection");
       };
       return true;
     }

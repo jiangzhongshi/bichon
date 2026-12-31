@@ -13,6 +13,9 @@
 #include <prism/energy/prism_quality.hpp>
 #include <prism/feature_utils.hpp>
 #include <prism/local_operations/section_remesh.hpp>
+#include <filesystem>
+#include <stdexcept>
+#include <system_error>
 #include <utility>
 
 #include "cumin/curve_utils.hpp"
@@ -29,6 +32,25 @@ namespace prism::curve {
 void localcurve_pass(const PrismCage &pc,
                      const prism::local::RemeshOptions &option);
 }
+
+namespace {
+// Atomically move a completed temp output over its final path (same
+// directory, so the rename does not cross filesystems).
+void rename_over(const std::string &from, const std::string &to) {
+  const std::filesystem::path target(to);
+  if (target.has_parent_path())
+    std::filesystem::create_directories(target.parent_path());
+  std::error_code ec;
+  std::filesystem::rename(from, target, ec);
+  if (ec)
+    throw std::runtime_error("Failed to move " + from + " to " + to + ": " +
+                             ec.message());
+}
+void remove_quietly(const std::string &path) {
+  std::error_code ec;
+  std::filesystem::remove(path, ec);
+}
+}  // namespace
 auto post_collapse = [](auto &complete_cp) {
   if (complete_cp.empty()) return;
   complete_cp.erase(std::remove_if(complete_cp.begin(), complete_cp.end(),
@@ -54,7 +76,7 @@ auto checker_in_main = [](const auto &pc, const auto &option, bool enable) {
   auto require = [&](bool b) {
     if (b == false) {
       spdlog::dump_backtrace();
-      pc->serialize("temp.h5");
+      pc->serialize(prism::unique_temp_sibling_path("temp.h5"));
       throw std::runtime_error("Checker in main");
     }
   };
@@ -99,13 +121,13 @@ bool check_feature_valid(const RowMatd &V, const RowMati &F,
     return false;
   }
   if (edges.rows() > 0 && edges.cols() != 2) {
-    spdlog::critical("Wrong feature edges shape.");
+    spdlog::critical("Feature edges must have exactly 2 columns.");
     return false;
   }
   for (auto e = 0; e < edges.rows(); e++) {
     auto v0 = edges(e, 0), v1 = edges(e, 1);
     if (v0 < 0 || v0 >= V.rows() || v1 < 0 || v1 >= V.rows()) {
-      spdlog::critical("Feature edge endpoint out of range.");
+      spdlog::critical("Feature edge endpoint out of range: {} {}", v0, v1);
       return false;
     }
     auto [f, j] = prism::vv2fe(v0, v1, F, VF);
@@ -208,7 +230,7 @@ RowMatd one_side_extrusion(RowMatd &V, const RowMati &F, RowMatd &VN,
   }
   if (omni_singu.size() != pure_singularity) {
     spdlog::error("QP Computation introduces new singularity.");
-    exit(1);
+    throw std::runtime_error("QP computation introduces new singularity");
   }
 
   if (omni_singu.empty()) {
@@ -295,6 +317,23 @@ void tetshell_fill(const RowMatd &ext_base, const RowMatd &shell_base,
   tetwild::logger().set_level(spdlog::level::info);
   tetwild::tetrahedralization(V_in, F_in, V_out, T_out, quality_output,
                               label_output, args);
+  // Never trust the tetrahedralizer blindly: an empty/degenerate result
+  // used to flow into stitching and either crash or silently produce a
+  // volume-less output file.
+  if (V_out.rows() == 0 || V_out.cols() != 3 || T_out.rows() == 0 ||
+      T_out.cols() != 4 || label_output.size() != T_out.rows())
+    throw std::runtime_error("TetWild returned an empty or malformed mesh");
+  if (!V_out.allFinite())
+    throw std::runtime_error("TetWild returned non-finite vertices");
+  if (quality_output.size() > 0 && !quality_output.allFinite())
+    throw std::runtime_error("TetWild returned non-finite quality values");
+  if (T_out.minCoeff() < 0 || T_out.maxCoeff() >= V_out.rows())
+    throw std::runtime_error("TetWild returned out-of-range tet indices");
+  bool has_inside = false;
+  for (auto l = 0; l < label_output.size(); l++)
+    has_inside = has_inside || label_output[l] == 1;
+  if (!has_inside)
+    throw std::runtime_error("TetWild returned no inside (label 1) tets");
 };
 
 #include <cumin/high_order_optimization.hpp>
@@ -304,6 +343,11 @@ void tetshell_fill(const RowMatd &ext_base, const RowMatd &shell_base,
 
 bool checker_inversion(const PrismCage &pc,
                        const std::vector<RowMatd> &complete_cp) {
+  if (complete_cp.size() != pc.F.size()) {
+    spdlog::critical("Inversion check: {} control-point sets for {} faces",
+                     complete_cp.size(), pc.F.size());
+    return false;
+  }
   for (auto i = 0; i < pc.F.size(); i++) {
     auto check = prism::curve::elevated_positive(pc.base, pc.top, {pc.F[i]},
                                                  true, {complete_cp[i]});
@@ -350,7 +394,16 @@ void cutet_optim(RowMatd &lagr, RowMati &p4T, nlohmann::json config) {
   };
 
   auto SaveToFile = [&](auto name) {
+    // `name` is a temp sibling of the final output (see feature_and_curve);
+    // it is renamed over the final path only after this succeeds, so a
+    // failure here cannot leave a half-written final file behind.
+    if (lagr.rows() == 0 || lagr.cols() != 3 || p4T.rows() == 0 ||
+        !lagr.allFinite() || p4T.minCoeff() < 0 ||
+        p4T.maxCoeff() >= lagr.rows())
+      throw std::runtime_error("Refusing to save empty/invalid volume mesh");
     auto energy = prism::curve::energy_evaluation(lagr, p4T, vec_dxyz);
+    if (!energy.allFinite())
+      throw std::runtime_error("Refusing to save non-finite energies");
     auto file = H5Easy::File(name, H5Easy::File::ReadWrite);
     H5Easy::dump(file, "energy", energy);
     H5Easy::dump(file, "lagr", lagr);
@@ -393,7 +446,7 @@ void cutet_optim(RowMatd &lagr, RowMati &p4T, nlohmann::json config) {
   spdlog::info("Total time for curved optimization = {}s", stageTime);
 }
 
-void volume_stage(PrismCage &pc, std::vector<RowMatd> &complete_cp,
+bool volume_stage(PrismCage &pc, std::vector<RowMatd> &complete_cp,
                   nlohmann::json config) {
   RowMatd mT, mB, vtop, vbase;
   RowMati mF;
@@ -404,12 +457,13 @@ void volume_stage(PrismCage &pc, std::vector<RowMatd> &complete_cp,
   RowMatd VN = mT - mB;
   for (auto i = 0; i < VN.rows(); i++) {
     if (mT.row(i) == mB.row(i)) VN.row(i).setZero();
-    VN.row(i) = VN.row(i).normalized();
+    // stableNormalized keeps zero rows at zero instead of producing NaNs.
+    VN.row(i) = VN.row(i).stableNormalized();
   }
 
   if (!prism::cage_check::cage_is_positive(pc)) {
     spdlog::error("Input is not positive. Halt.");
-    return;
+    return false;
   }
 
   spdlog::info("== TOP ==");
@@ -427,6 +481,10 @@ void volume_stage(PrismCage &pc, std::vector<RowMatd> &complete_cp,
       if (labels[l] == 1)
           T1.emplace_back(Tmsh.row(l));
   }
+  if (T1.empty()) {
+    spdlog::error("TetWild produced no inside tets. Halt.");
+    return false;
+  }
   vec2eigen(T1, Tmsh);
 
   spdlog::debug("Tmsh {}", Tmsh.rows());
@@ -438,10 +496,14 @@ void volume_stage(PrismCage &pc, std::vector<RowMatd> &complete_cp,
   RowMatd nodes;
   RowMati p4T;
 
-  prism::curve::stitch_surface_to_volume(
-      mB, mT, mF, complete_cp, Vmsh, Tmsh, nodes, p4T);
+  if (!prism::curve::stitch_surface_to_volume(mB, mT, mF, complete_cp, Vmsh,
+                                              Tmsh, nodes, p4T)) {
+    spdlog::error("Stitching surface to volume failed. Halt.");
+    return false;
+  }
 
   cutet_optim(nodes, p4T, config["cutet"]);
+  return true;
 };
 
 #include <igl/barycentric_coordinates.h>
@@ -453,8 +515,16 @@ void volume_stage(PrismCage &pc, std::vector<RowMatd> &complete_cp,
 //// Serialization path: h5 file
 //// Config JSON
 ////////////////////////
-void feature_and_curve(std::string filename, std::string fgname,
-                       std::string ser_file, nlohmann::json config) {
+// Status contract (batch callers must be able to trust the exit code):
+//   0 success (output written), 1 unreadable/invalid input mesh,
+//   2 precondition failure, 3 invalid feature data,
+//   4 inversion/volume-stage failure. Other failures throw.
+// The final output is assembled in a unique temp sibling of ser_file and
+// renamed over ser_file only on success, so failures never truncate or
+// replace a previous good output, and a shell-only file is never mistaken
+// for a finished volume output.
+int feature_and_curve(std::string filename, std::string fgname,
+                      std::string ser_file, nlohmann::json config) {
   // Options
   auto curve_cf = config["curve"];
   auto shell_cf = config["shell"];
@@ -484,10 +554,19 @@ void feature_and_curve(std::string filename, std::string fgname,
     } else {
       auto ext = std::filesystem::path(fgname).extension();
       if (ext == ".fgraph") {
-        prism::read_feature_graph(fgname, feature_corners, feature_edges);
+        if (!prism::read_feature_graph(fgname, feature_corners,
+                                       feature_edges))
+          throw std::runtime_error("Cannot read feature graph: " + fgname);
       } else if (ext == ".h5") {
-        prism::read_feature_h5(fgname, feature_corners, feature_edges,
-                               points_fid, points_bc);
+        if (!prism::read_feature_h5(fgname, feature_corners, feature_edges,
+                                    points_fid, points_bc))
+          throw std::runtime_error("Cannot read feature file: " + fgname);
+      } else {
+        // Previously an unknown extension was silently ignored and the run
+        // proceeded with no features at all.
+        throw std::runtime_error(
+            "Unsupported feature file extension (want .fgraph or .h5): " +
+            fgname);
       }
       spdlog::info("Parse Feature N {} E {} Constraint Points {}",
                    feature_corners.size(), feature_edges.rows(),
@@ -511,7 +590,12 @@ void feature_and_curve(std::string filename, std::string fgname,
     RowMatd V;
     RowMati F;
     {
-      igl::read_triangle_mesh(filename, V, F);
+      if (!igl::read_triangle_mesh(filename, V, F) || V.rows() == 0 ||
+          F.rows() == 0 || V.cols() != 3 || F.cols() != 3 ||
+          !V.allFinite() || F.minCoeff() < 0 || F.maxCoeff() >= V.rows()) {
+        spdlog::error("Cannot read a valid triangle mesh from {}", filename);
+        return 1;
+      }
       if (fgname == "") {  // no feature, stl file TODO: branch can be merged,
                            // subject to futher feature cleaning.
         Eigen::VectorXi SVI, SVJ;
@@ -523,7 +607,7 @@ void feature_and_curve(std::string filename, std::string fgname,
 
       spdlog::info("V={}, F={}", V.rows(), F.rows());
       put_in_unit_box(V);
-      if (preconditions(V, F, filename, !control_cfg["danger_relax_precondition"]) ==false) return;
+      if (preconditions(V, F, filename, !control_cfg["danger_relax_precondition"]) ==false) return 2;
     }
     RowMati feature_edges;
     Eigen::VectorXi feature_corners;
@@ -531,7 +615,7 @@ void feature_and_curve(std::string filename, std::string fgname,
     RowMatd points_bc;
     std::tie(feature_corners, feature_edges, points_fid, points_bc) =
         parse_feature_file(V, F, fgname);
-    if (!check_feature_valid(V, F, feature_corners, feature_edges)) return;
+    if (!check_feature_valid(V, F, feature_corners, feature_edges)) return 3;
 
     std::vector<int> face_parent(F.rows());
     for (auto fi = 0; fi < F.rows(); fi++) face_parent[fi] = fi;
@@ -597,7 +681,7 @@ void feature_and_curve(std::string filename, std::string fgname,
     spdlog::info("=====Initial Good. Saving.", ser_file);
     pc->serialize(ser_file + ".init");
   }
-  if (control_cfg["only_initial"]) return;
+  if (control_cfg["only_initial"]) return 0;
 
   auto chains = prism::recover_chains_from_meta_edges(pc->meta_edges);
   spdlog::info("chains size {}", chains.size());
@@ -752,13 +836,32 @@ void feature_and_curve(std::string filename, std::string fgname,
                     prism::curve::save_cp(complete_cp));
   }
   spdlog::info("========Finalize: Save.======");
-  pc->serialize(ser_file, prism::curve::save_cp(complete_cp));
-  if (control_cfg["skip_volume"]) return;
-  checker_inversion(*pc, complete_cp);
-  spdlog::info("========Vol Stage======");
-
-  config["cutet"]["output_file"] = ser_file;
-  volume_stage(*pc, complete_cp, config);
+  // Assemble shell (+ volume, below) in a temp sibling; only a fully
+  // successful run replaces ser_file.
+  const std::string work_file = prism::unique_temp_sibling_path(ser_file);
+  try {
+    pc->serialize(work_file, prism::curve::save_cp(complete_cp));
+    if (control_cfg["skip_volume"]) {
+      rename_over(work_file, ser_file);
+      return 0;
+    }
+    if (!checker_inversion(*pc, complete_cp)) {
+      spdlog::error("Inversion check failed. Halt.");
+      remove_quietly(work_file);
+      return 4;
+    }
+    spdlog::info("========Vol Stage======");
+    config["cutet"]["output_file"] = work_file;
+    if (!volume_stage(*pc, complete_cp, config)) {
+      remove_quietly(work_file);
+      return 4;
+    }
+  } catch (...) {
+    remove_quietly(work_file);
+    throw;
+  }
+  rename_over(work_file, ser_file);
+  return 0;
 }
 
 /*

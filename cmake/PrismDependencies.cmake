@@ -29,8 +29,8 @@ endif()
 
 if(NOT TARGET spdlog::spdlog)
   prism_download_spdlog()
-  option(SPDLOG_BUILD_SHARED ON)
-  option(SPDLOG_FMT_EXTERNAL ON)
+  option(SPDLOG_BUILD_SHARED "Build shared spdlog" ON)
+  option(SPDLOG_FMT_EXTERNAL "Use external fmt" ON)
   add_subdirectory(${PRISM_EXTERNAL}/spdlog)
 endif()
 
@@ -47,7 +47,7 @@ endif()
 
 if(NOT TARGET highfive)
   prism_download_HighFive()
-  option(HIGHFIVE_USE_EIGEN ON)
+  option(HIGHFIVE_USE_EIGEN "Enable Eigen support in HighFive" ON)
 
   find_package(HDF5 REQUIRED)
   add_library(highfive INTERFACE)
@@ -75,17 +75,53 @@ endif()
 #   add_library(tbb::tbb ALIAS tbb_static)
 # endif()
 
+# Single-header dependencies are pinned to exact upstream commits with
+# SHA256 hashes. They used to be fetched from moving `master` on every
+# configure with no status check, so an upstream change (or a 404 error
+# page) silently became part of the build.
 if (NOT TARGET cvc3_rational)
-  file(DOWNLOAD https://raw.githubusercontent.com/wildmeshing/fTetWild/master/src/external/Rational.h
-  ${PRISM_EXTERNAL}/rational/Rational.h)
+  file(DOWNLOAD
+    https://raw.githubusercontent.com/wildmeshing/fTetWild/8118f810478e0e65a7bf2d8cecdc5e203a876e97/src/external/Rational.h
+    ${PRISM_EXTERNAL}/rational/Rational.h
+    EXPECTED_HASH SHA256=0b886ebb1b2a379894eeb8558e58046748e80d87e1a67d1d86cba364248f6f4b
+    TLS_VERIFY ON
+    STATUS _rational_download_status)
+  list(GET _rational_download_status 0 _rational_download_code)
+  if(NOT _rational_download_code EQUAL 0)
+    message(FATAL_ERROR
+      "Failed to download pinned Rational.h: ${_rational_download_status}")
+  endif()
+  # Rational.h needs GMP; find it instead of relying on an unset
+  # ${GMP_LIBRARIES} variable expanding to nothing.
+  find_path(GMP_INCLUDE_DIR NAMES gmp.h)
+  find_library(GMP_LIBRARY NAMES gmp)
+  if(NOT GMP_INCLUDE_DIR OR NOT GMP_LIBRARY)
+    message(FATAL_ERROR "GMP not found (needed by Rational.h); "
+                        "install libgmp-dev or set GMP_INCLUDE_DIR/GMP_LIBRARY")
+  endif()
+  if(NOT TARGET GMP::GMP)
+    add_library(GMP::GMP INTERFACE IMPORTED)
+    set_target_properties(GMP::GMP PROPERTIES
+      INTERFACE_INCLUDE_DIRECTORIES "${GMP_INCLUDE_DIR}"
+      INTERFACE_LINK_LIBRARIES "${GMP_LIBRARY}")
+  endif()
   add_library(cvc3_rational INTERFACE)
   target_include_directories(cvc3_rational INTERFACE ${PRISM_EXTERNAL}/rational/)
-  target_link_libraries(cvc3_rational INTERFACE ${GMP_LIBRARIES})
+  target_link_libraries(cvc3_rational INTERFACE GMP::GMP)
 endif()
 
 if (NOT TARGET mitsuba_autodiff)
-  file(DOWNLOAD https://raw.githubusercontent.com/polyfem/polyfem/master/src/polyfem/utils/autodiff.h
-  ${PRISM_EXTERNAL}/autodiff/autodiff_mitsuba.h)
+  file(DOWNLOAD
+    https://raw.githubusercontent.com/polyfem/polyfem/66848b17bb5242c32b178404b335121dff037a3c/src/polyfem/utils/autodiff.h
+    ${PRISM_EXTERNAL}/autodiff/autodiff_mitsuba.h
+    EXPECTED_HASH SHA256=cca54d39a6700e7b88eb90301049c791531204e220a1a88f849074b802228b0e
+    TLS_VERIFY ON
+    STATUS _autodiff_download_status)
+  list(GET _autodiff_download_status 0 _autodiff_download_code)
+  if(NOT _autodiff_download_code EQUAL 0)
+    message(FATAL_ERROR
+      "Failed to download pinned autodiff.h: ${_autodiff_download_status}")
+  endif()
   add_library(mitsuba_autodiff INTERFACE)
   target_include_directories(mitsuba_autodiff INTERFACE ${PRISM_EXTERNAL}/autodiff/)
 endif()
@@ -102,6 +138,6 @@ endif()
 
 if (NOT TARGET libTetShell)
   prism_download_tetshell()
-  option(TETSHELL_LIBONLY ON)
+  option(TETSHELL_LIBONLY "Build TetShell as library only" ON)
   add_subdirectory(${PRISM_EXTERNAL}/tetshell)
 endif()

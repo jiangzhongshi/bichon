@@ -42,6 +42,7 @@ PRIVATE
     prism/intersections.cpp
   )
 
+target_link_libraries(prism_library PRIVATE warnings::all)
 target_compile_definitions(prism_library PUBLIC CGAL_QP)
 target_compile_features(prism_library PUBLIC cxx_std_17)
 target_link_libraries(prism_library PUBLIC spdlog::spdlog igl::core osqpstatic highfive geogram mitsuba_autodiff igl::cgal)
@@ -58,6 +59,7 @@ add_library(cumin_library
   cumin/high_order_optimization.cpp
   cumin/stitch_surface_to_volume.cpp
   cumin/curve_validity.cpp)
+target_link_libraries(cumin_library PRIVATE warnings::all)
 target_compile_features(cumin_library PUBLIC cxx_std_17)
 target_link_libraries(cumin_library PUBLIC prism_library)
 target_include_directories(cumin_library PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/)
@@ -66,7 +68,7 @@ target_compile_definitions(cumin_library PUBLIC CUMIN_MAGIC_DATA_PATH="${CMAKE_C
 add_executable(cumin_bin)
 
 target_sources(cumin_bin PRIVATE pipeline_schedules.cpp curve_in_shell.cpp)
-target_link_libraries(cumin_bin prism_library cumin_library CLI11::CLI11 json libTetShell)
+target_link_libraries(cumin_bin prism_library cumin_library CLI11::CLI11 json libTetShell warnings::all)
 
 if (ENABLE_ASAN)
   target_compile_options(cumin_bin PUBLIC "-fsanitize=address")
@@ -75,7 +77,16 @@ endif()
 
 option(PYBICHON "Enable Python Binding" OFF)
 if (PYBICHON)
-  find_package(PythonInterp QUIET)
+  # PythonInterp was removed from modern CMake; Python3 is its successor.
+  # The PYTHON_* compat variables keep the vendored pybind11 and
+  # src/python/CMakeLists.txt working unchanged.
+  find_package(Python3 COMPONENTS Interpreter Development QUIET)
+  if(Python3_FOUND)
+    set(PYTHONINTERP_FOUND TRUE)
+    set(PYTHON_EXECUTABLE ${Python3_EXECUTABLE})
+  else()
+    set(PYTHONINTERP_FOUND FALSE)
+  endif()
   prism_download_pybind11()
   add_subdirectory(${PRISM_EXTERNAL}/pybind11/ pybind11)
   add_subdirectory(python)

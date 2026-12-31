@@ -1,6 +1,7 @@
 #include "mesh_coloring.hpp"
 #include <igl/adjacency_list.h>
 #include <iostream>
+#include <stdexcept>
 void prism::local::vertex_coloring(const RowMati& F,
                                    std::vector<std::vector<int>>& groups) {
   // from github hankstag/progressive_embedding
@@ -46,7 +47,10 @@ void prism::local::vertex_coloring(const RowMati& F,
 void prism::local::red_green_coloring(const RowMati& F, const RowMati& FF,
                         Eigen::VectorXi& colors) {
   int sum = 0;
-  while (sum != colors.sum()) {
+  // Colours only move 0 -> 1 -> 2, so 2*rows+1 rounds always suffice.
+  for (int round = 0; sum != colors.sum(); round++) {
+    if (round > 2 * F.rows() + 1)
+      throw std::runtime_error("red_green_coloring did not converge");
     sum = colors.sum();
     for (int i = 0; i < F.rows(); i++) {
       if (colors[i] == 2) continue;  // red

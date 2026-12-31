@@ -1,4 +1,6 @@
 #include "section_remesh.hpp"
+#include <stdexcept>
+#include <cstddef>
 
 #include <igl/Timer.h>
 #include <igl/boundary_facets.h>
@@ -398,7 +400,13 @@ int wildcollapse_pass(const PrismCage& pc,
   // pop
   int global_tick = 0;
   RowMati timestamp = RowMati::Zero(F.size(), 3);
+  // Hard cap: neighbour re-pushes are legitimate,
+  // unbounded cycling is not (batch hang).
+  const std::size_t queue_cap_401 = 1000 * (queue.size() + 1024);
+  std::size_t queue_iters_401 = 0;
   while (!queue.empty()) {
+    if (++queue_iters_401 > queue_cap_401)
+      throw std::runtime_error("remesh queue exceeded iteration cap");
     auto [l, f, e, v0, v1, tick] = queue.top();
     l = std::abs(l);
     queue.pop();
@@ -527,7 +535,13 @@ void wildsplit_pass(const PrismCage& pc, const prism::geogram::AABB& base_tree,
 
   std::array<int, 16> rejections_steps{};
   // pop
+  // Hard cap: neighbour re-pushes are legitimate,
+  // unbounded cycling is not (batch hang).
+  const std::size_t queue_cap_529 = 1000 * (queue.size() + 1024);
+  std::size_t queue_iters_529 = 0;
   while (!queue.empty()) {
+    if (++queue_iters_529 > queue_cap_529)
+      throw std::runtime_error("remesh queue exceeded iteration cap");
     auto [l, f0, e0, u0, u1] = queue.top();
     queue.pop();
 
@@ -717,7 +731,7 @@ void check_manifold(const std::vector<Vec3i>& F, const std::vector<Vec3i>& FF,
     for (int j = 0; j < 3; j++) {
       if (nFF[i][j] != FF[i][j] || nFFi[i][j] != FFi[i][j]) {
         spdlog::error("Not Match {} {}", i, j);
-        exit(1);
+        throw std::runtime_error("triangle adjacency mismatch");
       }
     }
   }
@@ -753,7 +767,13 @@ void wildflip_pass(const PrismCage& pc, const prism::geogram::AABB& base_tree,
   std::array<int, 5> rejection_steps{0, 0, 0, 0, 0};
   int global_tick = 0;
   // pop
+  // Hard cap: neighbour re-pushes are legitimate,
+  // unbounded cycling is not (batch hang).
+  const std::size_t queue_cap_754 = 1000 * (queue.size() + 1024);
+  std::size_t queue_iters_754 = 0;
   while (!queue.empty()) {
+    if (++queue_iters_754 > queue_cap_754)
+      throw std::runtime_error("remesh queue exceeded iteration cap");
     auto [l, f, e, u0, u1] = queue.top();
     queue.pop();
     if (f == -1 || FF[f][e] == -1) continue;  // skip boundary

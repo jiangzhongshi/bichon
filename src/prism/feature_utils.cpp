@@ -1,4 +1,6 @@
 #include "feature_utils.hpp"
+#include <cstddef>
+#include <stdexcept>
 
 #include <igl/per_face_normals.h>
 #include <igl/triangle_triangle_adjacency.h>
@@ -152,7 +154,13 @@ bool prism::feature_chains_from_edges(const Eigen::VectorXi &feat_nodes,
 #endif
 
   auto trace_through = [&curve_conn](int v0, int v1, auto f) {
-    while (true) {
+    // Every step erases one curve_conn entry, so size+1 steps bound a
+    // correct trace; the cap turns a corrupted graph into an error
+    // instead of an infinite loop.
+    const auto max_steps = curve_conn.size() + 1;
+    for (std::size_t step = 0;; step++) {
+      if (step > max_steps)
+        throw std::runtime_error("feature chain trace did not terminate");
       auto itv1 = curve_conn.find(v1);
       if (itv1 == curve_conn.end()) return true;  // cycle
       auto e1 = itv1->second;
@@ -573,7 +581,7 @@ std::tuple<RowMatd, RowMati, RowMati> prism::subdivide_feature_triangles(
       spdlog::warn("fe[e] {}", feature_edges.row(e));
       spdlog::warn("VF {}/{}", VF[v0], VF[v1]);
       spdlog::error("Subdivide Feature Triangles Error");
-      exit(1);
+      throw std::runtime_error("feature edge not found during subdivision");
     }
     feature_fe(f, j) = e;
     sub_features[e] = feature_edges.row(e);
@@ -769,10 +777,18 @@ bool prism::feature_pre_split(RowMatd &V, RowMati &F, RowMati &feature_edges,
 
   prism::split_feature_ears(V, F, feature_edges, face_parent);
 
+  if (!(threshold > 0.))
+    throw std::invalid_argument(
+        "feature_pre_split threshold must be positive");
   if (threshold > 1.) return false;
   double avg_len = igl::avg_edge_length(V, F);
   spdlog::info("ael {}", avg_len);
-  while (true) {
+  // Subdivision roughly halves over-threshold edges each round; 100
+  // rounds is far beyond any legitimate need and stops a zero/denormal
+  // threshold from subdividing forever.
+  for (int round = 0;; round++) {
+    if (round >= 100)
+      throw std::runtime_error("feature_pre_split did not converge");
     auto slicer = std::vector<std::pair<int, int>>();
     auto slice_cnt = 0;
     auto total_leng = 0.;  // verify that total length should not change much.

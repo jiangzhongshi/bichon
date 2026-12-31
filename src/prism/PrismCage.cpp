@@ -19,6 +19,7 @@
 #include <prism/local_operations/retain_triangle_adjacency.hpp>
 #include <prism/local_operations/validity_checks.hpp>
 #include <stdexcept>
+#include <system_error>
 
 #include "bevel_utils.hpp"
 #include "cage_utils.hpp"
@@ -190,7 +191,8 @@ PrismCage::PrismCage(const RowMatd &vert, const RowMati &face,
   spdlog::info("V/F {}/{}-bevel-> {}/{} ", ref.V.rows(), ref.F.rows(),
                dsV.rows(), dsF.rows());
 
-  if (dsVN.hasNaN()) exit(1);
+  if (dsVN.hasNaN())
+    throw std::runtime_error("NaN vertex normals after bevel");
 
   for (int i = 0; i < dsF.rows(); i++) {
     auto [s, mt, shift] = tetra_split_AorB({dsF(i, 0), dsF(i, 1), dsF(i, 2)});
@@ -325,7 +327,16 @@ void PrismCage::serialize(std::string filename, std::any additionals) const {
     }
   }
 
-  H5Easy::File file(filename, H5Easy::File::Overwrite);
+  // Write to a unique sibling temp file and rename over the target only
+  // after the HDF5 file is complete and closed. A crash/failure mid-write
+  // therefore leaves any previous good output intact instead of truncating
+  // it, and concurrent writers never share a temp name.
+  const std::filesystem::path target(filename);
+  if (target.has_parent_path())
+    std::filesystem::create_directories(target.parent_path());
+  const std::string tmp_name = prism::unique_temp_sibling_path(filename);
+  try {
+  H5Easy::File file(tmp_name, H5Easy::File::Overwrite);
 
   H5Easy::dump(file, "ref.V", ref.V);
   H5Easy::dump(file, "inpV", ref.inpV);
@@ -356,6 +367,19 @@ void PrismCage::serialize(std::string filename, std::any additionals) const {
 
   if (additionals.has_value())
     std::any_cast<std::function<void(decltype(file) &)>>(additionals)(file);
+  } catch (...) {
+    std::error_code ec;
+    std::filesystem::remove(tmp_name, ec);
+    throw;
+  }
+  std::error_code ec;
+  std::filesystem::rename(tmp_name, target, ec);
+  if (ec) {
+    std::error_code ec2;
+    std::filesystem::remove(tmp_name, ec2);
+    throw std::runtime_error("Failed to move " + tmp_name + " to " +
+                             filename + ": " + ec.message());
+  }
 }
 
 void PrismCage::load_from_hdf5(std::string filename) {
