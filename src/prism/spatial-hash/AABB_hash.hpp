@@ -4,6 +4,8 @@
 #include <list>
 #include <memory>
 #include <set>
+#include <unordered_map>
+#include <cstdint>
 /// @brief An entry into the hash grid as a (key, value) pair.
 
 #include "../common.hpp"
@@ -22,8 +24,14 @@ struct HashItem {
   bool operator<(const HashItem &other) const;
 };
 
+// Packed cell key: grid is capped at 128 cells/axis, so each clamped
+// coordinate fits in 7 bits. unordered_map avoids the O(log #cells)
+// tuple-key tree walk on every insert/query (hot in shell smoothing).
 using HashMap =
-    std::map<std::tuple<long, long, long>, std::shared_ptr<std::list<int>>>;
+    std::unordered_map<std::int64_t, std::shared_ptr<std::list<int>>>;
+inline std::int64_t hash_cell_key(long x, long y, long z) {
+  return (std::int64_t(x) << 14) | (std::int64_t(y) << 7) | std::int64_t(z);
+}
 using HashPtr =
     std::pair<std::shared_ptr<std::list<int>>, std::list<int>::iterator>;
 

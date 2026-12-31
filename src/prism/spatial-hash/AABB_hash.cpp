@@ -88,13 +88,14 @@ void prism::HashGrid::add_element(const Vec3d &aabb_min, const Vec3d &aabb_max,
   for (auto x = int_min.x(); x <= int_max.x(); ++x)
     for (auto y = int_min.y(); y <= int_max.y(); ++y)
       for (auto z = int_min.z(); z <= int_max.z(); ++z) {
-        auto key = std::tuple(x, y, z);
-        auto it = hg.lower_bound(key);
-        if (it != hg.end() && it->first == key) {
+        auto key = hash_cell_key(x, y, z);
+        auto it = hg.find(key);
+        if (it != hg.end()) {
           it->second->push_back(index);
         } else {
-          it = hg.emplace_hint(
-              it, key, std::make_shared<std::list<int>>(std::list<int>{index}));
+          it = hg.emplace(key, std::make_shared<std::list<int>>(
+                                    std::list<int>{index}))
+                   .first;
         }
         auto ptr = std::prev(it->second->end());
         face_stores[index].emplace_back(it->second, ptr);
@@ -122,13 +123,17 @@ void prism::HashGrid::query(const Vec3d &aabb_min, const Vec3d &aabb_max,
   for (auto x = int_min.x(); x <= int_max.x(); ++x)
     for (auto y = int_min.y(); y <= int_max.y(); ++y)
       for (auto z = int_min.z(); z <= int_max.z(); ++z) {
-        auto it = hg.find(std::forward_as_tuple(x, y, z));
+        auto it = hg.find(hash_cell_key(x, y, z));
         if (it != hg.end()) {
           vec_result.insert(vec_result.end(), it->second->begin(),
                             it->second->end());
         }
       }
-  result = std::set<int>(vec_result.begin(), vec_result.end());
+  std::sort(vec_result.begin(), vec_result.end());
+  vec_result.erase(std::unique(vec_result.begin(), vec_result.end()),
+                   vec_result.end());
+  result.clear();
+  result.insert(vec_result.begin(), vec_result.end());
 }
 
 void prism::HashGrid::insert_triangles(const std::vector<Vec3d> &V,
