@@ -157,7 +157,7 @@ void wildflip_pass(PrismCage &pc, const RemeshOptions &option) {
 
   int global_tick = 0;
   RowMati timestamp = RowMati::Zero(F.size(), 3);
-  std::vector<int> rejection_steps(8, 0);
+  std::vector<int> rejection_steps(16, 0);
   // pop
   // Hard cap: neighbour re-pushes are legitimate,
   // unbounded cycling is not (batch hang).

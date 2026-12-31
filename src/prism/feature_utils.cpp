@@ -574,7 +574,7 @@ std::tuple<RowMatd, RowMati, RowMati> prism::subdivide_feature_triangles(
     auto v0 = feature_edges(e, 0), v1 = feature_edges(e, 1);
     if (v0 < 0 || v0 >= VF.size() || v1 < 0 || v1 >= VF.size()) {
       spdlog::error("Subdivide Feature Triangles Error: endpoint range");
-      exit(1);
+      throw std::runtime_error("feature edge endpoint out of range");
     }
     auto [f, j] = vv2fe(v0, v1, mF, VF);
     if (f == -1) {
