@@ -6,7 +6,7 @@
 #include <Eigen/Dense>
 #include <algorithm>
 #include <mutex>
-#include <queue>
+#include <deque>
 #include <shared_mutex>
 #include <tuple>
 
@@ -28,18 +28,18 @@ bool prism::curve::tetrahedron_recursive_positive_check(
   int num_cp = input_cp.size();
   auto order = short_codecs(0, 0);
 
-  std::queue<std::tuple<RowMatd, Eigen::VectorXd>> q;
+  std::deque<std::tuple<RowMatd, Eigen::VectorXd>> q;
   int level_count = 0;
-  q.push({(RowMatd(4, 3) << 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1).finished(),
-          Eigen::VectorXd(input_cp)});
+  q.emplace_back((RowMatd(4, 3) << 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1).finished(),
+          Eigen::VectorXd(input_cp));
 
   RowMatd inp_bern = bern_from_lag * input_cp;
 
-  q.push({RowMatd(), Eigen::VectorXd()});
+  q.emplace_back(RowMatd(), Eigen::VectorXd());
   while (!q.empty()) {
     spdlog::trace("level {}. size {}", level_count, q.size());
-    auto [std_vert_pos, lag_cp] = q.front();
-    q.pop();
+    auto [std_vert_pos, lag_cp] = std::move(q.front());
+    q.pop_front();
     if (std_vert_pos.size() == 0) {
       spdlog::trace("level indicator {}", level_count);
       ++level_count;
@@ -48,7 +48,7 @@ bool prism::curve::tetrahedron_recursive_positive_check(
         return false;  // empty indicator
       }
       if (q.empty()) return true;
-      q.push({RowMatd(), Eigen::VectorXd()});
+      q.emplace_back(RowMatd(), Eigen::VectorXd());
       continue;
     }
     if (lag_cp.minCoeff() <= 0) {
@@ -83,8 +83,8 @@ bool prism::curve::tetrahedron_recursive_positive_check(
         spdlog::trace("sub min {}", sub_lagr.minCoeff());
         return false;
       }
-      q.emplace(sub_tet_verts, sub_lagr);
       spdlog::trace("push {} {}", ti, sub_lagr.minCoeff());
+      q.emplace_back(std::move(sub_tet_verts), std::move(sub_lagr));
     }
   }
   return true;
@@ -149,15 +149,15 @@ bool prism::curve::tetrahedron_inversion_check(
 
   RowMatd b_cp = bern_from_lagr_o4 * cp;
   // 3v x 220s x 3d
-  std::vector<RowMatd> var_dim_sample;
-  for (auto& r : r1) {
-    var_dim_sample.emplace_back(r * b_cp);
-  }
+  std::array<RowMatd, 3> var_dim_sample;
+  for (int k = 0; k < 3; k++) var_dim_sample[k] = r1[k] * b_cp;
   Eigen::VectorXd lagr(codecs_o9.rows());
   for (int i = 0; i < codecs_o9.rows(); i++) {
     Eigen::Matrix3d temp;
     for (int j = 0; j < 3; j++) temp.row(j) = var_dim_sample[j].row(i);
-    lagr[i] = temp.determinant();
+    lagr[i] = temp(0, 0) * (temp(1, 1) * temp(2, 2) - temp(1, 2) * temp(2, 1)) -
+              temp(0, 1) * (temp(1, 0) * temp(2, 2) - temp(1, 2) * temp(2, 0)) +
+              temp(0, 2) * (temp(1, 0) * temp(2, 1) - temp(1, 1) * temp(2, 0));
   }
   return prism::curve::tetrahedron_recursive_positive_check(
       lagr, bern_from_lagr_o9, codecs_o9);

@@ -67,52 +67,74 @@ std::vector<RowMatd> surface_to_decomposed_tetra(const RowMatd &base,
   // tetmesh from shell.
   auto tet = type ? TETRA_SPLIT_A : TETRA_SPLIT_B;
 
-  RowMatd height_fraction =
-      RowMatd::Zero(tet.size(), tet_cod.rows());  // T3 x 35
-  if (!degenerate) {
-    for (int i = 0; i < tet.size(); i++) {
-      for (int c = 0; c < tet_cod.rows(); c++) {
-        auto cod = tet_cod.row(c);
-        auto h = 0;
-        for (auto ki = 0; ki < cod.size(); ki++)
-          h += tet[i][cod[ki]] / 3;  // integer division to get top or bottom.
-        height_fraction(i, c) = (h + 0.) / cod.size();
-      }
-    }
-  } else {
-    for (int i = 1; i < tet.size(); i++) {
-      for (int c = 0; c < tet_cod.rows(); c++) {
-        auto cod = tet_cod.row(c);
-        auto h = 0;
-        auto cnt_sing = 0;
-        for (auto ki = 0; ki < cod.size(); ki++) {
-          h += tet[i][cod[ki]] / 3;  // integer division to get top or bottom.
-          if (tet[i][cod[ki]] == 0 || tet[i][cod[ki]] == 3) cnt_sing++;
+  // height_fraction / sf_index depend only on (type, degenerate, codecs),
+  // not on geometry: cache them instead of recomputing per face per trial
+  // (the original comment here said "all the above computation can be
+  // offline"). thread_local: smoothing may call this from parallel_for.
+  struct DecompTables {
+    RowMatd height_fraction;
+    RowMati sf_index;
+  };
+  using DecompKey = std::tuple<bool, bool, int, int, int, int>;
+  thread_local std::map<DecompKey, DecompTables> decomp_cache;
+  DecompKey decomp_key{type, degenerate, int(tri_cod.rows()),
+                        int(tri_cod.cols()), int(tet_cod.rows()),
+                        int(tet_cod.cols())};
+  auto decomp_it = decomp_cache.find(decomp_key);
+  if (decomp_it == decomp_cache.end()) {
+      RowMatd height_fraction =
+          RowMatd::Zero(tet.size(), tet_cod.rows());  // T3 x 35
+      if (!degenerate) {
+        for (int i = 0; i < tet.size(); i++) {
+          for (int c = 0; c < tet_cod.rows(); c++) {
+            auto cod = tet_cod.row(c);
+            auto h = 0;
+            for (auto ki = 0; ki < cod.size(); ki++)
+              h += tet[i][cod[ki]] / 3;  // integer division to get top or bottom.
+            height_fraction(i, c) = (h + 0.) / cod.size();
+          }
         }
-        if (cnt_sing < cod.size())
-          height_fraction(i, c) = (h + 0.) / (cod.size() - cnt_sing);
-        else
-          height_fraction(i, c) = 0.;
+      } else {
+        for (int i = 1; i < tet.size(); i++) {
+          for (int c = 0; c < tet_cod.rows(); c++) {
+            auto cod = tet_cod.row(c);
+            auto h = 0;
+            auto cnt_sing = 0;
+            for (auto ki = 0; ki < cod.size(); ki++) {
+              h += tet[i][cod[ki]] / 3;  // integer division to get top or bottom.
+              if (tet[i][cod[ki]] == 0 || tet[i][cod[ki]] == 3) cnt_sing++;
+            }
+            if (cnt_sing < cod.size())
+              height_fraction(i, c) = (h + 0.) / (cod.size() - cnt_sing);
+            else
+              height_fraction(i, c) = 0.;
+          }
+        }
       }
-    }
-  }
 
-  // this map locally matches base-height-top.
-  CodecMap triplet2index;
-  for (int i = 0; i < tri_cod.rows(); i++) {
-    triplet2index.emplace(tri_cod.row(i), i);
+      // this map locally matches base-height-top.
+      CodecMap triplet2index;
+      for (int i = 0; i < tri_cod.rows(); i++) {
+        triplet2index.emplace(tri_cod.row(i), i);
+      }
+      RowMati sf_index(tet.size(), tet_cod.rows());  // T3 x 35
+      for (int i = 0; i < tet_cod.rows(); i++) {
+        auto tc = tet_cod.row(i);
+        for (int ts = 0; ts < tet.size(); ts++) {
+          Eigen::RowVectorXi tet_tc = tc;
+          for (auto j = 0; j < tet_tc.size(); j++)
+            tet_tc[j] = tet[ts][tet_tc[j]] % 3;
+          std::sort(tet_tc.data(), tet_tc.data() + tet_tc.size());
+          sf_index(ts, i) = triplet2index.at(tet_tc);
+        }
+      }
+    decomp_it = decomp_cache
+                    .emplace(decomp_key,
+                             DecompTables{height_fraction, sf_index})
+                    .first;
   }
-  RowMati sf_index(tet.size(), tet_cod.rows());  // T3 x 35
-  for (int i = 0; i < tet_cod.rows(); i++) {
-    auto tc = tet_cod.row(i);
-    for (int ts = 0; ts < tet.size(); ts++) {
-      Eigen::RowVectorXi tet_tc = tc;
-      for (auto j = 0; j < tet_tc.size(); j++)
-        tet_tc[j] = tet[ts][tet_tc[j]] % 3;
-      std::sort(tet_tc.data(), tet_tc.data() + tet_tc.size());
-      sf_index(ts, i) = triplet2index.at(tet_tc);
-    }
-  }
+  const RowMatd &height_fraction = decomp_it->second.height_fraction;
+  const RowMati &sf_index = decomp_it->second.sf_index;
 
   // all the above computation can be offline.
 
