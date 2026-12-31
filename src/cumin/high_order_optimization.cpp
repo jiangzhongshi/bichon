@@ -3,6 +3,7 @@
 #include <cstddef>
 
 #include <igl/boundary_facets.h>
+#include <igl/parallel_for.h>
 #include <igl/tet_tet_adjacency.h>
 #include <spdlog/fmt/ostr.h>
 #include <spdlog/spdlog.h>
@@ -104,14 +105,19 @@ auto mips_energy(const RowMatX3d &nodes, const std::vector<RowMatd> &dxyz,
   using Scalar = double;
   auto mips = 0.;
   Eigen::Matrix<Scalar, -1, 3, Eigen::RowMajor> grad;
-  grad.setZero(nodes.rows(), 3);
+  if (with_grad) grad.setZero(nodes.rows(), 3);
   auto cnt = 0;
   for (auto &d : dxyz) {
     Eigen::Matrix<Scalar, 3, 3> jac = d * nodes;
     if (jac.determinant() <= 0) {
       return std::tuple(Scalar(1e100), grad);
     }
-    Eigen::Matrix<Scalar, 3, 3> jinv = jac.inverse();
+    // adjugate inverse (faster than generic inverse for 3x3)
+    Eigen::Matrix<Scalar, 3, 3> jinv;
+    jinv << jac(1,1)*jac(2,2)-jac(1,2)*jac(2,1), jac(0,2)*jac(2,1)-jac(0,1)*jac(2,2), jac(0,1)*jac(1,2)-jac(0,2)*jac(1,1),
+            jac(1,2)*jac(2,0)-jac(1,0)*jac(2,2), jac(0,0)*jac(2,2)-jac(0,2)*jac(2,0), jac(0,2)*jac(1,0)-jac(0,0)*jac(1,2),
+            jac(1,0)*jac(2,1)-jac(1,1)*jac(2,0), jac(0,1)*jac(2,0)-jac(0,0)*jac(2,1), jac(0,0)*jac(1,1)-jac(0,1)*jac(1,0);
+    jinv /= jac.determinant();
     auto frob2 = jac.squaredNorm();
     auto invf2 = jinv.squaredNorm();
     mips += frob2 * invf2;
@@ -191,15 +197,14 @@ Eigen::VectorXd energy_evaluation(RowMatd &lagr, RowMati &p4T,
   auto total_val = 0.;
   Eigen::VectorXd energies(p4T.rows());
   energies.setZero();
-  for (auto i = 0; i < p4T.rows(); i++) {
-    auto t = i;
+  igl::parallel_for(p4T.rows(), [&](size_t i) {
     RowMatX3d nodes35(elem_size, 3);
     for (auto j = 0; j < elem_size; j++) {
-      nodes35.row(j) = lagr.row(p4T(t, j));
+      nodes35.row(j) = lagr.row(p4T(i, j));
     }
     auto [val, grad] = mips_energy(nodes35, vec_dxyz, false);
-    energies[i] = val;  /// vec_dxyz.size();
-  }
+    energies[i] = val;
+  }, 1);
   return energies;
 }
 
