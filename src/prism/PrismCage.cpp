@@ -43,15 +43,18 @@ auto counterclockwise_reorder = [](const auto &F, const auto &VF,
     }
     std::vector<int> collect;
     collect.reserve(nb.size());
-    auto v1 = finder.begin()->first;
-    while (!finder.empty()) {
-      auto it = finder.find(v1);
-      if (it == finder.end()) std::runtime_error("not a loop");
-      auto [v2, f0] = it->second;
-      collect.emplace_back(f0);
-      v1 = v2;
-      finder.erase(it);
-      if (collect.size() > nb.size()) std::runtime_error("not finishing loop");
+    if (!finder.empty()) {
+      auto v1 = finder.begin()->first;
+      while (!finder.empty()) {
+        auto it = finder.find(v1);
+        if (it == finder.end()) throw std::runtime_error("not a loop");
+        auto [v2, f0] = it->second;
+        collect.emplace_back(f0);
+        v1 = v2;
+        finder.erase(it);
+        if (collect.size() > nb.size())
+          throw std::runtime_error("not finishing loop");
+      }
     }
     std::vector<int> collect_i(collect.size());
     for (auto i = 0; i < collect.size(); i++) {
@@ -267,7 +270,7 @@ PrismCage::PrismCage(const RowMatd &vert, const RowMati &face,
       auto v0 = ref.F(pf, j), v1 = ref.F(pf, (j + 1) % 3);
       if (v0 > v1) std::swap(v0, v1);
       if (feature_edge_set.find({v0, v1}) != feature_edge_set.end()) continue;
-      track_ref[i].insert(TT(pf, j));
+      if (TT(pf, j) >= 0) track_ref[i].insert(TT(pf, j));  // boundary: -1
     }
   }
 }
@@ -292,7 +295,9 @@ auto deserialize_meta_edges = [](auto &flat, auto &ind) {
   auto begin = flat.begin();
   for (auto cur : ind) {
     if (cur == 0) continue;  // compatible with 0 leading or not.
-    // [prev, cur)
+    // [prev, cur) must hold at least {v0, v1, cid} inside flat.
+    if (cur < prev + 3 || cur > int(flat.size()))
+      throw std::runtime_error("corrupt meta_edges in HDF5 file");
     auto itv0 = begin + prev;
     auto itv1 = std::next(itv0);
     std::vector<int> vec;
@@ -337,11 +342,13 @@ void PrismCage::serialize(std::string filename, std::any additionals) const {
   H5Easy::dump(file, "meta_edges_flat", meta_edges_flat);
   H5Easy::dump(file, "meta_edges_ind", meta_edges_ind);
 
-  SeparateType st =
-      ref.aabb->enabled ? SeparateType::kSurface : SeparateType::kNone;
+  SeparateType st = (ref.aabb && ref.aabb->enabled)
+                        ? SeparateType::kSurface
+                        : SeparateType::kNone;
   if (top_grid != nullptr) st = SeparateType::kShell;
   H5Easy::dump(file, "metadata",
-               std::vector<int>{1, static_cast<int>(st), ref.aabb->num_freeze});
+               std::vector<int>{1, static_cast<int>(st),
+                                ref.aabb ? ref.aabb->num_freeze : 0});
   spdlog::info("Save with SeparateType {}",
                st == SeparateType::kSurface
                    ? "kSurface"
@@ -374,8 +381,27 @@ void PrismCage::load_from_hdf5(std::string filename) {
   SeparateType st = SeparateType::kSurface;
   if (file.exist("metadata")) {
     metadata = H5Easy::load<decltype(metadata)>(file, "metadata");
+    if (metadata.size() < 2 || metadata[1] < 0 || metadata[1] > 2)
+      throw std::runtime_error("corrupt metadata in HDF5 file");
     st = static_cast<SeparateType>(metadata[1]);
   }
+  // Validate every file-derived shape/index before it is used to index.
+  auto bad_shape = [](const auto &m) { return m.cols() != 3; };
+  if (bad_shape(ref.V) || bad_shape(ref.F) || bad_shape(mbase) ||
+      bad_shape(mtop) || bad_shape(mV) || bad_shape(mF) ||
+      mbase.rows() != mtop.rows() || mbase.rows() != mV.rows())
+    throw std::runtime_error("corrupt cage shapes in HDF5 file");
+  auto check_indices = [](const RowMati &idx, long limit, const char *what) {
+    for (int i = 0; i < idx.rows(); i++)
+      for (int j = 0; j < idx.cols(); j++)
+        if (idx(i, j) < 0 || idx(i, j) >= limit)
+          throw std::runtime_error(std::string("corrupt ") + what +
+                                   " index in HDF5 file");
+  };
+  check_indices(ref.F, ref.V.rows(), "ref.F");
+  check_indices(mF, mV.rows(), "mF");
+  if (track_size.size() != mF.rows())
+    throw std::runtime_error("corrupt track_size length in HDF5 file");
   if (file.exist("meta_edges_flat")) {
     std::vector<int> flat, ind;
     flat = H5Easy::load<decltype(flat)>(file, "meta_edges_flat");
@@ -383,6 +409,15 @@ void PrismCage::load_from_hdf5(std::string filename) {
     spdlog::debug("loading meta edge, with info {} {}", flat.size(),
                   ind.size());
     meta_edges = deserialize_meta_edges(flat, ind);
+  }
+  for (auto &[key, cid_seg] : meta_edges) {
+    auto in_range = [&](int v) { return v >= 0 && v < mV.rows(); };
+    if (!in_range(key.first) || !in_range(key.second) ||
+        cid_seg.first < 0 || cid_seg.first > int(meta_edges.size()))
+      throw std::runtime_error("corrupt meta_edges in HDF5 file");
+    for (auto v : cid_seg.second)
+      if (!in_range(v))
+        throw std::runtime_error("corrupt meta_edges segment in HDF5 file");
   }
 
   eigen2vec(mbase, base);
@@ -413,7 +448,14 @@ void PrismCage::load_from_hdf5(std::string filename) {
   track_ref.clear();
   for (int i = 0, cur = 0; i < track_size.size(); i++) {
     auto ts = track_size[i];
-    std::set<int> cur_track(mTracks.data() + cur, mTracks.data() + cur + ts);
+    if (ts < 0 || cur + ts > mTracks.size())
+      throw std::runtime_error("corrupt track_size in HDF5 file");
+    std::set<int> cur_track;
+    for (int k = 0; k < ts; k++) {
+      auto t = mTracks[cur + k];
+      // Drop -1/out-of-range entries written by older boundary handling.
+      if (t >= 0 && t < ref.F.rows()) cur_track.insert(t);
+    }
     track_ref.emplace_back(cur_track);
     cur += ts;
   }
@@ -446,7 +488,9 @@ void PrismCage::cleanup_empty_faces(Eigen::VectorXi &NI, Eigen::VectorXi &NJ) {
       else
         newF.push_back({-1, -1, -1});
     }
-    mat = Eigen::Map<RowMati>(newF[0].data(), newF.size(), 3);
+    mat = newF.empty()
+              ? RowMati(0, 3)
+              : RowMati(Eigen::Map<RowMati>(newF[0].data(), newF.size(), 3));
   };
 
   RowMati mF;

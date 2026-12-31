@@ -1,6 +1,7 @@
 #include "stitch_surface_to_volume.hpp"
 
 #include <fmt/ostream.h>
+#include <stdexcept>
 #include <spdlog/spdlog.h>
 
 #include "curve_common.hpp"
@@ -11,6 +12,25 @@ bool prism::curve::stitch_surface_to_volume(
     const std::vector<RowMatd> &complete_cp,
     const Eigen::MatrixXd &Vmsh, const Eigen::MatrixXi &Tmsh,
     RowMatd &final_nodes, RowMati &p4T) {
+  if (base.cols() != 3 || top.cols() != 3 || top.rows() != base.rows() ||
+      F_sh.cols() != 3 || Vmsh.cols() != 3 || Vmsh.rows() < base.rows() ||
+      complete_cp.size() < F_sh.rows() ||
+      (Tmsh.rows() > 0 && Tmsh.cols() != 4)) {
+    spdlog::critical("Stitch dimension mismatch: base {}x{} top {}x{} "
+                     "F_sh {}x{} cp {} Vmsh {}x{} Tmsh {}x{}",
+                     base.rows(), base.cols(), top.rows(), top.cols(),
+                     F_sh.rows(), F_sh.cols(), complete_cp.size(),
+                     Vmsh.rows(), Vmsh.cols(), Tmsh.rows(), Tmsh.cols());
+    throw std::runtime_error("Stitch dimension mismatch.");
+  }
+  for (int i = 0; i < F_sh.rows(); i++)
+    for (int j = 0; j < 3; j++)
+      if (F_sh(i, j) < 0 || F_sh(i, j) >= base.rows())
+        throw std::runtime_error("Stitch F_sh index out of range.");
+  for (int i = 0; i < Tmsh.rows(); i++)
+    for (int j = 0; j < 4; j++)
+      if (Tmsh(i, j) < 0 || Tmsh(i, j) >= Vmsh.rows())
+        throw std::runtime_error("Stitch Tmsh index out of range.");
   for (auto i = 0; i < base.rows(); i++) {
     if (base.row(i) != Vmsh.row(i)) {
       spdlog::critical("Stitch Precondition.");
@@ -32,6 +52,8 @@ bool prism::curve::stitch_surface_to_volume(
 
   for (int i = 0; i < F_sh.rows(); i++) {
     auto &cp = complete_cp[i];
+    if (cp.rows() != tri15lag_from_tri10bern.cols() || cp.cols() != 3)
+      throw std::runtime_error("Stitch complete_cp dimension mismatch.");
     auto mf = F_sh.row(i);
     RowMatd f_base(3, 3), f_top(3, 3);
     for (int j = 0; j < 3; j++) {
@@ -129,6 +151,11 @@ bool prism::curve::stitch_surface_to_volume(
     cnt++;
   }
 
+  if (uniq_nodes.empty()) {
+    final_nodes.resize(0, 3);
+    p4T.resize(0, n_nodes);
+    return false;
+  }
   final_nodes = Eigen::Map<RowMatd>(uniq_nodes[0].data(), uniq_nodes.size(), 3);
   {  // debug
     for (auto i = 0; i < p4T.rows(); i++) {

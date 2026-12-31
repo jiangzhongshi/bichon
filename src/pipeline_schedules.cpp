@@ -93,13 +93,21 @@ bool check_feature_valid(const RowMatd &V, const RowMati &F,
                          const Eigen::VectorXi &corners, const RowMati &edges) {
   std::vector<std::vector<int>> VF, VFi;
   igl::vertex_triangle_adjacency(V.rows(), F, VF, VFi);
-  if (corners.size() > 0 && corners.maxCoeff() >= V.rows() &&
-      corners.minCoeff() < 0) {
+  if (corners.size() > 0 &&
+      (corners.maxCoeff() >= V.rows() || corners.minCoeff() < 0)) {
     spdlog::critical("Wrong feature corners.");
+    return false;
+  }
+  if (edges.rows() > 0 && edges.cols() != 2) {
+    spdlog::critical("Wrong feature edges shape.");
     return false;
   }
   for (auto e = 0; e < edges.rows(); e++) {
     auto v0 = edges(e, 0), v1 = edges(e, 1);
+    if (v0 < 0 || v0 >= V.rows() || v1 < 0 || v1 >= V.rows()) {
+      spdlog::critical("Feature edge endpoint out of range.");
+      return false;
+    }
     auto [f, j] = prism::vv2fe(v0, v1, F, VF);
     if (f == -1) {
       spdlog::critical("Non-existent feature edges.");
@@ -605,6 +613,14 @@ void feature_and_curve(std::string filename, std::string fgname,
   }
   prism::local::RemeshOptions option(pc->mid.size(), 0.1);
   option.use_polyshell = featr_cf["enable_polyshell"].get<bool>();
+  if (option.use_polyshell && !chains.empty()) {
+    // attempt_zig_remesh indexes chain_reject_trackee[rej_id]; populate it
+    // (2 entries per chain, left/right) as the polyshell tests do.
+    std::vector<std::set<int>> region_around_chains;
+    prism::feature_chain_region_segments(pc->ref.F, pc->ref.V.rows(), chains,
+                                         option.chain_reject_trackee,
+                                         region_around_chains);
+  }
   option.dynamic_hashgrid = true;
   option.distortion_bound = shell_cf["distortion_bound"].get<double>();
   option.target_thickness = shell_cf["target_thickness"].get<double>();

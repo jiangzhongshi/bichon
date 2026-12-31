@@ -31,7 +31,9 @@ bool prism::edge_flip(std::vector<Vec3d>& V, std::vector<Vec3i>& F,
                       std::vector<Vec3i>& FF, std::vector<Vec3i>& FFi,
                       std::vector<Eigen::Vector2i>& E, std::vector<Vec3i>& EMAP,
                       int ue) {
+  if (ue < 0 || ue >= E.size()) return false;
   int f0 = E[ue][0], e0 = E[ue][1];
+  if (f0 < 0 || f0 >= F.size() || e0 < 0 || e0 >= 3) return false;
   int f1 = FF[f0][e0];
   if (f1 == -1) return false;
   auto [e1, e01, e02, e11, e12, f01, f02, f11, f12, u0, u1, v0, v1] =
@@ -43,7 +45,11 @@ bool prism::edge_flip(std::vector<Vec3d>& V, std::vector<Vec3i>& F,
   int er11 = EMAP[f1][e11];
   int er12 = EMAP[f1][e12];
 
-  prism::edge_flip(F, FF, FFi, f0, e0);
+  auto er_valid = [&](int erx) { return erx >= 0 && erx < E.size(); };
+  if (!er_valid(er01) || !er_valid(er02) || !er_valid(er11) ||
+      !er_valid(er12))
+    return false;
+  if (!prism::edge_flip(F, FF, FFi, f0, e0)) return false;
 
   E[er] << f0, e01;
   E[er01] << f1, e1;
@@ -56,10 +62,10 @@ bool prism::edge_flip(std::vector<Vec3d>& V, std::vector<Vec3i>& F,
   EMAP[f1][e1] = er01;
   EMAP[f1][e11] = er;
   EMAP[f1][e12] = er12;
-  assert(EMAP[f01][FFi[f1][e1]] == er01);
-  assert(EMAP[f02][FFi[f0][e02]] == er02);
-  assert(EMAP[f11][FFi[f0][e0]] == er11);
-  assert(EMAP[f12][FFi[f1][e12]] == er12);
+  assert(f01 < 0 || EMAP[f01][FFi[f1][e1]] == er01);
+  assert(f02 < 0 || EMAP[f02][FFi[f0][e02]] == er02);
+  assert(f11 < 0 || EMAP[f11][FFi[f0][e0]] == er11);
+  assert(f12 < 0 || EMAP[f12][FFi[f1][e12]] == er12);
 
   return true;
 }
@@ -112,7 +118,9 @@ bool prism::edge_split(std::vector<Vec3d>& V0, std::vector<Vec3i>& F0,
                        std::vector<Eigen::Vector2i>& E,  // not v0, v1 but f,e
                        std::vector<Vec3i>& EMAP,         // Fx[0,1,2] -> E
                        int ue) {
+  if (ue < 0 || ue >= E.size()) return false;
   int f0 = E[ue][0], e0 = E[ue][1];
+  if (f0 < 0 || f0 >= F0.size() || e0 < 0 || e0 >= 3) return false;
   int f1 = FF[f0][e0];
   if (f1 == -1)
     return false;  // TODO: in fact, there can be another branch to deal with
@@ -163,11 +171,12 @@ bool prism::edge_split(std::vector<Vec3d>& V0, std::vector<Vec3i>& F0,
   int er01 = EMAP[f0][e01];
   int er11 = EMAP[f1][e11];
   int er12 = EMAP[f1][e12];
-  E[er02] << fx0, e02;
-  assert(EMAP[f02][FFi[fx0][e02]] == er02);
-  E[er01] << f0, e01;
-  E[er11] << f1, e11;
-  E[er12] << fx1, e12;
+  auto er_valid = [&](int erx) { return erx >= 0 && erx < E.size(); };
+  if (er_valid(er02)) E[er02] << fx0, e02;
+  assert(f02 < 0 || EMAP[f02][FFi[fx0][e02]] == er02);
+  if (er_valid(er01)) E[er01] << f0, e01;
+  if (er_valid(er11)) E[er11] << f1, e11;
+  if (er_valid(er12)) E[er12] << fx1, e12;
 
   // 4 star
   assert(EMAP[f0][e0] == ue);
@@ -314,7 +323,9 @@ bool prism::edge_collapse(std::vector<Vec3d>& V, std::vector<Vec3i>& F,
                           std::vector<Vec3i>& FF, std::vector<Vec3i>& FFi,
                           std::vector<Eigen::Vector2i>& E,
                           std::vector<Vec3i>& EMAP, int ue) {
+  if (ue < 0 || ue >= E.size()) return false;
   int f0 = E[ue][0], e0 = E[ue][1];
+  if (f0 < 0 || f0 >= F.size() || e0 < 0 || e0 >= 3) return false;
   int f1 = FF[f0][e0];
   if (f1 == -1) return false;
   auto [e1, e01, e02, e11, e12, f01, f02, f11, f12, u0, u1, v0, v1] =
@@ -355,34 +366,30 @@ bool prism::edge_collapse(std::vector<Vec3d>& V, std::vector<Vec3i>& F,
   F[f1] = {IGL_COLLAPSE_EDGE_NULL, IGL_COLLAPSE_EDGE_NULL,
            IGL_COLLAPSE_EDGE_NULL};
 
-  // update EMAP and E
+  // update EMAP and E (neighbours may be -1 on the boundary, as in the
+  // non-EMAP overload above)
   int er1 = EMAP[f1][e12];      // connecting v1-u1
   int er0 = EMAP[f0][e01];      // connecting v0-u1
-  E[er0] << f01, FFi[f0][e01];  // use FF before
-  E[er1] << f12, FFi[f1][e12];
-  EMAP[f02][FFi[f0][e02]] = er0;
-  EMAP[f11][FFi[f1][e12]] = er1;
+  if (er0 >= 0 && er0 < E.size()) E[er0] << f01, FFi[f0][e01];
+  if (er1 >= 0 && er1 < E.size()) E[er1] << f12, FFi[f1][e12];
+  if (f02 >= 0) EMAP[f02][FFi[f0][e02]] = er0;
+  if (f11 >= 0) EMAP[f11][FFi[f1][e12]] = er1;
   EMAP[f0] = {-1, -1, -1};
   EMAP[f1] = {-1, -1, -1};
 
   // FF
   FF[f0] = {-1, -1, -1};
   FF[f1] = {-1, -1, -1};
-  assert(FF[f11][FFi[f1][e11]] == f1);
-  FF[f11][FFi[f1][e11]] = f12;
-  assert(FF[f12][FFi[f1][e12]] == f1);
-  FF[f12][FFi[f1][e12]] = f11;
-  assert(FF[f02][FFi[f0][e02]] == f0);
-  FF[f02][FFi[f0][e02]] = f01;
-  assert(FF[f01][FFi[f0][e01]] == f0);
-  FF[f01][FFi[f0][e01]] = f02;
+  if (f11 >= 0) FF[f11][FFi[f1][e11]] = f12;
+  if (f12 >= 0) FF[f12][FFi[f1][e12]] = f11;
+  if (f02 >= 0) FF[f02][FFi[f0][e02]] = f01;
+  if (f01 >= 0) FF[f01][FFi[f0][e01]] = f02;
 
   // FFi
-  FFi[f11][FFi[f1][e11]] = FFi[f1][e12];
-  FFi[f12][FFi[f1][e12]] = FFi[f1][e11];
-
-  FFi[f01][FFi[f0][e01]] = FFi[f0][e02];
-  FFi[f02][FFi[f0][e02]] = FFi[f0][e01];
+  if (f11 >= 0) FFi[f11][FFi[f1][e11]] = FFi[f1][e12];
+  if (f12 >= 0) FFi[f12][FFi[f1][e12]] = FFi[f1][e11];
+  if (f01 >= 0) FFi[f01][FFi[f0][e01]] = FFi[f0][e02];
+  if (f02 >= 0) FFi[f02][FFi[f0][e02]] = FFi[f0][e01];
   FFi[f0] = {IGL_COLLAPSE_EDGE_NULL, IGL_COLLAPSE_EDGE_NULL,
              IGL_COLLAPSE_EDGE_NULL};
   FFi[f1] = {IGL_COLLAPSE_EDGE_NULL, IGL_COLLAPSE_EDGE_NULL,

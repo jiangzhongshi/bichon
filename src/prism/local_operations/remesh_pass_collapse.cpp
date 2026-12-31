@@ -176,7 +176,7 @@ int prism::local::wildcollapse_pass(PrismCage &pc, RemeshOptions &option) {
   }
   for (int i = 0; i < pc.ref.aabb->num_freeze; i++) skip_flag[i] = true;
 
-  std::vector<int> rejections_steps(8, 0);
+  std::vector<int> rejections_steps(16, 0);
   // pop
   int global_tick = 0;
   RowMati timestamp = RowMati::Zero(F.size(), 3);
@@ -266,7 +266,8 @@ int prism::local::wildcollapse_pass(PrismCage &pc, RemeshOptions &option) {
     spdlog::trace("Attempt Collapse, {} {} pass: {}", f, e, flag);
 
     if (flag != 0) {
-      rejections_steps[flag]++;
+      if (flag >= 0 && flag < int(rejections_steps.size()))
+        rejections_steps[flag]++;
       std::tie(pc.base[u1], pc.top[u1]) = recover_coordinates;
       continue;  // still failing
     }

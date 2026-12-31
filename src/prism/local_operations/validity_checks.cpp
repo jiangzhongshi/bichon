@@ -12,6 +12,7 @@
 
 #include <highfive/H5Easy.hpp>
 #include <limits>
+#include <stdexcept>
 #include <prism/predicates/inside_octahedron.hpp>
 #include <prism/predicates/triangle_triangle_intersection.hpp>
 #include <queue>
@@ -517,11 +518,12 @@ distort_check(const std::vector<Vec3d> &base,
 
 auto find_rejection_trackee =[](const RowMati& F,const std::vector<std::vector<int>>& VF,const auto&VFi, const std::vector<int>& seg,
     auto it0, auto it1) -> std::set<int>{
-      it1--;
-  assert(seg.size() >= 2);
+  if (seg.size() < 2) return {};
+  it1--;
   if (seg.size() == 2) {
     auto v0 = *it0,v1 = *it1;
     spdlog::trace("v0 {} v1 {}",v0,v1);
+    if (v0 < 0 || v0 >= VF.size() || v0 >= VFi.size()) return {};
     auto&nb = VF[v0];
     auto&nbi = VFi[v0];
     for (auto i=0; i<nb.size(); i++) {
@@ -532,8 +534,7 @@ auto find_rejection_trackee =[](const RowMati& F,const std::vector<std::vector<i
           return {f0};
         }
     }
-    std::runtime_error("Not found the triangle opposite to feature.");
-    return {};
+    throw std::runtime_error("Not found the triangle opposite to feature.");
   }
 
   std::set<int> reject_faces;
@@ -542,6 +543,7 @@ auto find_rejection_trackee =[](const RowMati& F,const std::vector<std::vector<i
     auto v0 = *it0;
     auto vp = *std::prev(it0);
     auto vn = *std::next(it0);
+    if (v0 < 0 || v0 >= VF.size() || v0 >= VFi.size()) continue;
     auto&nb = VF[v0];
     auto&nbi = VFi[v0];
     auto start = -1, end = -1;
@@ -551,6 +553,7 @@ auto find_rejection_trackee =[](const RowMati& F,const std::vector<std::vector<i
         if (F(f0, (e0+1)%3) == vp) start = i;
         if (F(f0, (e0+2)%3) == vn) end = i;
     }
+    if (start < 0 || end < 0 || nb.empty()) continue;
     if (end < start) end += nb.size();
     for (auto i=start; i<= end; i++) {
         reject_faces.insert(nb[i%nb.size()]);
@@ -715,6 +718,10 @@ int prism::local_validity::attempt_zig_remesh(
     if (rej_id == -10)
       return 9;
     if (rej_id >= 0) {
+      // chain_reject_trackee is only populated for polyshell runs that set it
+      // up (see pipeline); without it we cannot prove the move safe, so
+      // reject instead of indexing out of bounds.
+      if (rej_id >= option.chain_reject_trackee.size()) return 9;
       auto remain_track = std::set<int>();
       set_minus(combined_tracks, option.chain_reject_trackee[rej_id],
                 remain_track);

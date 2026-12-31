@@ -265,7 +265,7 @@ int feature_collapse_pass(PrismCage &pc, RemeshOptions &option) {
     }
     return u2;
     };
-  std::vector<int> rejections_steps(8, 0);
+  std::vector<int> rejections_steps(16, 0);
   int global_tick = 0;
   while (!queue.empty()) {
     auto [l, f, e, v0, v1, ignore] = queue.top();
@@ -408,7 +408,8 @@ int feature_collapse_pass(PrismCage &pc, RemeshOptions &option) {
       std::tie(pc.base[u1], pc.top[u1]) = recover_coordinates;
       meta_edges.erase(new_it);
       spdlog::trace("Rollback V");
-      rejections_steps[flag]++;
+      if (flag >= 0 && flag < int(rejections_steps.size()))
+        rejections_steps[flag]++;
       continue;
     }
 
@@ -485,7 +486,7 @@ int feature_slide_pass(PrismCage &pc, RemeshOptions &option) {
   std::vector<std::vector<int>> VF, VFi;
   igl::vertex_triangle_adjacency(
       V.size(), Eigen::Map<RowMati>(F[0].data(), F.size(), 3), VF, VFi);
-  std::vector<int> rejections_steps(8, 0);
+  std::vector<int> rejections_steps(16, 0);
   for (auto vid : verts_on_feat) {
     auto nb = VF[vid], nbi = VFi[vid];
     // only do sth when two feature
@@ -580,7 +581,8 @@ int feature_slide_pass(PrismCage &pc, RemeshOptions &option) {
     if (flag != 0) {
       rollback();
       spdlog::trace("Rollback V");
-      rejections_steps[flag]++;
+      if (flag >= 0 && flag < int(rejections_steps.size()))
+        rejections_steps[flag]++;
       continue;
     }
     spdlog::trace("Slide happening {}", vid);
@@ -619,7 +621,7 @@ int feature_split_pass(PrismCage &pc, prism::local::RemeshOptions &option) {
   std::vector<std::vector<int>> VF, VFi;
   igl::vertex_triangle_adjacency(
       V.size(), Eigen::Map<RowMati>(F[0].data(), F.size(), 3), VF, VFi);
-  std::vector<int> rejections_steps(8, 0);
+  std::vector<int> rejections_steps(16, 0);
   int global_tick = 0;
   while (!queue.empty()) {
     auto [l, f0, e0, u0, u1] = queue.top();
@@ -734,7 +736,8 @@ int feature_split_pass(PrismCage &pc, prism::local::RemeshOptions &option) {
     if (flag != 0) {
       rollback();
       spdlog::trace("Rollback V");
-      rejections_steps[flag]++;
+      if (flag >= 0 && flag < int(rejections_steps.size()))
+        rejections_steps[flag]++;
       continue;
     }
     spdlog::trace("Feature split happening {} {}", u0, u1);

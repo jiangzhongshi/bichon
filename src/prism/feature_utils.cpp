@@ -25,6 +25,7 @@ void prism::mark_feature_edges(const RowMatd &V, const RowMati &F,
   igl::per_face_normals(V, F, FN);
   for (int i = 0; i < F.rows(); i++) {
     for (int j = 0; j < 3; j++) {
+      if (TT(i, j) < 0) continue;  // boundary edge
       if (FN.row(i).dot(FN.row(TT(i, j))) < threshold) {
         auto v0 = F(i, j), v1 = F(i, (j + 1) % 3);
         feat_vec.push_back({std::min(v0, v1), std::max(v0, v1)});
@@ -33,7 +34,10 @@ void prism::mark_feature_edges(const RowMatd &V, const RowMati &F,
   }
   std::sort(feat_vec.begin(), feat_vec.end());
   feat_vec.erase(std::unique(feat_vec.begin(), feat_vec.end()), feat_vec.end());
-  feat = Eigen::Map<RowMati>(feat_vec[0].data(), feat_vec.size(), 2);
+  feat = feat_vec.empty()
+             ? RowMati(0, 2)
+             : RowMati(Eigen::Map<RowMati>(feat_vec[0].data(),
+                                           feat_vec.size(), 2));
 }
 
 bool prism::read_feature_graph(std::string path, Eigen::VectorXi &feat_nodes,
@@ -48,26 +52,31 @@ bool prism::read_feature_graph(std::string path, Eigen::VectorXi &feat_nodes,
     Eigen::VectorXi IN_corners;
     RowMati IN_v_pairs;
   };
-  Mesh_Feature mf;
+  Mesh_Feature mf{0, 0, 0, Eigen::VectorXi(), RowMati()};
   std::fstream f(path, std::ios::in);
   if (f.fail()) return false;
   char s[1024];
   int cnum = 0, edgenum = 0;
-  f.getline(s, 1023);
-  sscanf(s, "%lf %i %i", &mf.angle_threshold, &mf.orphan_curve,
-         &mf.orphan_curve_single);
-  f.getline(s, 1023);
-  sscanf(s, "%i %i", &cnum, &edgenum);
+  if (!f.getline(s, 1023) ||
+      sscanf(s, "%lf %i %i", &mf.angle_threshold, &mf.orphan_curve,
+             &mf.orphan_curve_single) != 3)
+    return false;
+  if (!f.getline(s, 1023) || sscanf(s, "%i %i", &cnum, &edgenum) != 2)
+    return false;
+  constexpr int kMaxFeatureCount = 10000000;
+  if (cnum < 0 || edgenum < 0 || cnum > kMaxFeatureCount ||
+      edgenum > kMaxFeatureCount)
+    return false;
   mf.IN_corners.resize(cnum);
   for (int i = 0; i < cnum; i++) {
-    f.getline(s, 1023);
-    sscanf(s, "%i", &(mf.IN_corners[i]));
+    if (!f.getline(s, 1023) || sscanf(s, "%i", &(mf.IN_corners[i])) != 1)
+      return false;
   }
   mf.IN_v_pairs.resize(edgenum, 2);
   for (int i = 0; i < edgenum; i++) {
-    f.getline(s, 1023);
     int v0 = -1, v1 = -1;
-    sscanf(s, "%i %i", &v0, &v1);
+    if (!f.getline(s, 1023) || sscanf(s, "%i %i", &v0, &v1) != 2)
+      return false;
     mf.IN_v_pairs(i, 0) = v0;
     mf.IN_v_pairs(i, 1) = v1;
   }
@@ -147,7 +156,7 @@ bool prism::feature_chains_from_edges(const Eigen::VectorXi &feat_nodes,
       auto itv1 = curve_conn.find(v1);
       if (itv1 == curve_conn.end()) return true;  // cycle
       auto e1 = itv1->second;
-      assert(e1.size() > 0);
+      if (e1.empty()) return false;
       curve_conn.erase(itv1);
       if (e1.size() < 2)  // reached a corner.
         return false;
@@ -162,6 +171,10 @@ bool prism::feature_chains_from_edges(const Eigen::VectorXi &feat_nodes,
   while (curve_conn.size() > 0) {
     auto it = curve_conn.begin();
     auto nb = it->second;
+    if (nb.empty()) {  // isolated vertex, no chain to trace
+      curve_conn.erase(it);
+      continue;
+    }
     auto v0 = it->first, v1 = nb[0];
     std::list<int> chain{v1, v0};
     if (nb.size() == 2) chain.push_back(nb[1]);
@@ -176,11 +189,11 @@ bool prism::feature_chains_from_edges(const Eigen::VectorXi &feat_nodes,
     }
     std::for_each(chain.begin(), chain.end(),
                   [&extra_corner_ind, vnum](auto &a) {
-                    if (a >= vnum) a = extra_corner_ind[a - vnum];
+                    if (a >= vnum && a - vnum < extra_corner_ind.size())
+                      a = extra_corner_ind[a - vnum];
                   });
-    if (cycle) {
+    if (cycle && chain.size() > 1) {
       chain.pop_back();
-      assert(chain.front() == chain.back());
     }
     all_chain.emplace_back(chain);
   }
@@ -193,6 +206,7 @@ void feature_chain_region_segments_legacy(
         &feature_side_region) {
   std::set<int> feature_corners;
   for (auto &c : chains) {
+    if (c.empty()) continue;
     auto cf = c.front(), cb = c.back();
     if (cf == cb) continue;
     feature_corners.insert(cf);
@@ -207,12 +221,14 @@ void feature_chain_region_segments_legacy(
     std::set<int> faces_of_interest;
     std::set<int> seg0;
     std::map<std::pair<int, int>, int> edges_to_chain;
-    for (auto it = std::next(c.begin()); it != c.end(); it++)
-      edges_to_chain.emplace(std::pair(*std::prev(it), *it), ci);
+    if (c.size() >= 2)
+      for (auto it = std::next(c.begin()); it != c.end(); it++)
+        edges_to_chain.emplace(std::pair(*std::prev(it), *it), ci);
     // first, collect all adjacent faces to the current chain
     for (auto i : chains[ci]) {
       if (feature_corners.find(i) != feature_corners.end())
         continue;  // corners are not added
+      if (i < 0 || i + 1 >= NI.size()) continue;
       for (auto j = NI[i]; j < NI[i + 1]; j++) faces_of_interest.insert(VF[j]);
     }
 
@@ -244,8 +260,8 @@ void feature_chain_region_segments_legacy(
         bfs_segment(TT(fi, j));
       }
     };
-    bfs_segment(*faces_of_interest.begin());
-    assert(flag != 0);
+    if (!faces_of_interest.empty())
+      bfs_segment(*faces_of_interest.begin());
     if (flag == -1) std::swap(faces_of_interest, seg0);
     feature_side_region.emplace_back(seg0);               // left seg
     feature_side_region.emplace_back(faces_of_interest);  // right seg
@@ -265,7 +281,7 @@ auto one_ring_component_coloring = [](const std::set<std::pair<int, int>> &map,
     int j = 0;
     for (; j < 3; j++)
       if (f[j] == vid) break;
-    assert(j != 3);
+    if (j == 3) continue;  // vid not in this triangle
     auto v0 = vid, v1 = f[(j + 1) % 3], v2 = f[(j + 2) % 3];
 
     for (auto vv : {v1, v2}) {
@@ -294,6 +310,7 @@ auto one_ring_component_coloring = [](const std::set<std::pair<int, int>> &map,
       auto it = vert2face.find(v1);
       if (it != vert2face.end()) {
         for (auto f : it->second) {
+          if (f < 0 || f >= nb_tris.size()) continue;
           separate_type[f] = color;
           for (auto j = 0; j < 3; j++) {
             auto v2 = nb_tris[f][j];
@@ -303,7 +320,10 @@ auto one_ring_component_coloring = [](const std::set<std::pair<int, int>> &map,
         vert2face.erase(it);
       }
     }
-    if (color > 2 * nb_tris.size()) spdlog::error("inf loop");
+    if (color > 2 * nb_tris.size() + 2) {
+      spdlog::error("inf loop");
+      break;
+    }
   }
   for (auto &s : separate_type) {
     if (s == -1) s = color++;
@@ -323,17 +343,20 @@ void prism::feature_chain_region_segments(
   igl::triangle_triangle_adjacency(F, TT, TTi);
   auto feature_tags = std::set<std::pair<int, int>>();
   for (auto ch : chains) {  // tear off TT at chains.
+    if (ch.size() < 2) continue;
     for (auto it = ch.begin(); std::next(it) != ch.end(); it++) {
       auto v0 = *it, v1 = *std::next(it);
       feature_tags.emplace(v0, v1);
+      if (v0 < 0 || v0 >= VF.size()) continue;
       auto &nb = VF[v0], &nbi = VFi[v0];
       for (int i = 0; i < nb.size(); i++) {
         auto f = nb[i];
-        assert(F(f, nbi[i]) == v0);
         if (F(f, (nbi[i] + 1) % 3) == v1) {  // lefty
           auto &f1 = TT(f, nbi[i]), &e1 = TTi(f, nbi[i]);
-          TT(f1, e1) = -1;
-          TTi(f1, e1) = -1;
+          if (f1 >= 0 && e1 >= 0) {  // boundary edge has no opposite face
+            TT(f1, e1) = -1;
+            TTi(f1, e1) = -1;
+          }
           f1 = -1;
           e1 = -1;
         }
@@ -345,18 +368,22 @@ void prism::feature_chain_region_segments(
     std::set<int> faces_of_interest;
     std::set<int> seg0;
     std::map<std::pair<int, int>, int> edges_to_chain;
-    for (auto it = std::next(ch.begin()); it != ch.end(); it++)
-      edges_to_chain.emplace(std::pair(*std::prev(it), *it), ci);
+    if (ch.size() >= 2)
+      for (auto it = std::next(ch.begin()); it != ch.end(); it++)
+        edges_to_chain.emplace(std::pair(*std::prev(it), *it), ci);
     // first, collect all adjacent faces to the current chain
     for (auto i : chains[ci]) {
+      if (i < 0 || i >= VF.size()) continue;
       faces_of_interest.insert(VF[i].begin(), VF[i].end());
     }
     spdlog::trace("ci {} faces {}", ci, faces_of_interest);
     // bfs coloring
     // initial coloring.
     std::set<int> solid_left, solid_right;
-    for (auto it = ch.begin(); std::next(it) != ch.end(); it++) {
+    for (auto it = ch.begin();
+         ch.size() >= 2 && std::next(it) != ch.end(); it++) {
       auto v0 = *it, v1 = *std::next(it);
+      if (v0 < 0 || v0 >= VF.size()) continue;
       auto &nb = VF[v0], &nbi = VFi[v0];
       for (int i = 0; i < nb.size(); i++) {
         auto f = nb[i];
@@ -375,6 +402,7 @@ void prism::feature_chain_region_segments(
     auto left_forbid = std::set<int>();
     auto right_forbid = std::set<int>();
     for (auto vid : ch) {
+      if (vid < 0 || vid >= VF.size()) continue;
       auto &nb = VF[vid];
       auto nb_tris = std::vector<Vec3i>();
       auto left_mark = -1, right_mark = -1;
@@ -384,9 +412,7 @@ void prism::feature_chain_region_segments(
         if (isin(f, solid_left)) left_mark = i;
         if (isin(f, solid_right)) right_mark = i;
       }
-      // spdlog::trace("mark {} {}", left_mark ,right_mark);
-      // spdlog::trace("nb {}", nb);
-      assert(left_mark >= 0 && right_mark >= 0);
+      if (left_mark < 0 || right_mark < 0) continue;  // boundary/dangler
       auto labels = one_ring_component_coloring(feature_tags, nb_tris, vid);
       if (labels[left_mark] == labels[right_mark]) {
         spdlog::debug("Dangler {}", vid);
@@ -416,21 +442,26 @@ std::vector<std::list<int>> prism::glue_meta_together(
   for (auto [m, cid_chain] : meta) {
     auto [v0, v1] = m;
     auto [cid, _c] = cid_chain;
+    if (cid < 0 || cid > int(meta.size())) continue;
     if (collect.size() <= cid) collect.resize(cid + 1);
     collect[cid].emplace_back(v0, v1);
   }
   auto glue_together = [](std::vector<std::pair<int, int>> &vv_groups) {
     std::map<int, std::list<int>> v0_seg;
     for (auto [v0, v1] : vv_groups) v0_seg.emplace(v0, std::list<int>{v0, v1});
-    std::vector<int> reorder;
+    if (v0_seg.empty()) return std::list<int>{};
     auto it = v0_seg.begin();
     while (v0_seg.size() > 1) {
-      auto v1 = it->second.back(), v0 = it->first;
+      if (it == v0_seg.end()) {
+        spdlog::error("glue: disconnected chain segments dropped");
+        break;
+      }
+      auto v1 = it->second.back();
       auto it1 = v0_seg.find(v1);
-      if (it1 != v0_seg.end()) {
-        assert(it1->second.size() >= 2);
-        it->second.insert(it->second.end(), std::next(it1->second.begin()),
-                          it1->second.end());
+      if (it1 != v0_seg.end() && it1 != it) {
+        if (it1->second.size() >= 2)
+          it->second.insert(it->second.end(), std::next(it1->second.begin()),
+                            it1->second.end());
         v0_seg.erase(it1);
       } else {
         it++;
@@ -448,15 +479,19 @@ std::vector<std::list<int>> prism::glue_meta_together(
 auto glue_together = [](std::vector<std::pair<int, int>> &vv_groups) {
   std::map<int, std::list<int>> v0_seg;
   for (auto [v0, v1] : vv_groups) v0_seg.emplace(v0, std::list<int>{v0, v1});
-  std::vector<int> reorder;
+  if (v0_seg.empty()) return std::list<int>{};
   auto it = v0_seg.begin();
   while (v0_seg.size() > 1) {
-    auto v1 = it->second.back(), v0 = it->first;
+    if (it == v0_seg.end()) {
+        spdlog::error("glue: disconnected chain segments dropped");
+        break;
+      }
+    auto v1 = it->second.back();
     auto it1 = v0_seg.find(v1);
-    if (it1 != v0_seg.end()) {
-      assert(it1->second.size() >= 2);
-      it->second.insert(it->second.end(), std::next(it1->second.begin()),
-                        it1->second.end());
+    if (it1 != v0_seg.end() && it1 != it) {
+      if (it1->second.size() >= 2)
+        it->second.insert(it->second.end(), std::next(it1->second.begin()),
+                          it1->second.end());
       v0_seg.erase(it1);
     } else {
       it++;
@@ -472,6 +507,7 @@ std::vector<std::list<int>> prism::recover_chains_from_meta_edges(
   for (auto [m, cid_chain] : meta) {
     auto [v0, v1] = m;
     auto [cid, _c] = cid_chain;
+    if (cid < 0 || cid > int(meta.size())) continue;
     if (collect.size() <= cid) collect.resize(cid + 1);
     collect[cid].emplace_back(v0, v1);
   }
@@ -480,16 +516,21 @@ std::vector<std::list<int>> prism::recover_chains_from_meta_edges(
   for (int i = 0; i < collect.size(); i++) {
     auto v_list = glue_together(collect[i]);
     std::list<int> chain;
+    if (v_list.size() < 2) {
+      chains.emplace_back(chain);
+      continue;
+    }
     for (auto c = v_list.begin(); std::next(c) != v_list.end(); c++) {
       auto n = std::next(c);
       auto it = meta.find({*c, *n});
+      if (it == meta.end()) continue;
       auto &[cid, segs] = it->second;
       if (segs.empty()) continue;
       assert(cid == i);
       if ((!chain.empty()) && segs.front() == chain.back()) chain.pop_back();
       chain.insert(chain.end(), segs.begin(), segs.end());
     }
-    if (v_list.front() == v_list.back() &&
+    if (!chain.empty() && v_list.front() == v_list.back() &&
         chain.back() != chain.front())  // circular feature
       chain.push_back(chain.front());
     chains.emplace_back(chain);
@@ -511,9 +552,11 @@ std::tuple<RowMatd, RowMati, RowMati> prism::subdivide_feature_triangles(
   // initialize red (2)
   Eigen::VectorXi colors = Eigen::VectorXi::Zero(mF.rows());
   for (auto [v0, v1] : slice_vv) {
+    if (v0 < 0 || v0 >= VF.size() || v1 < 0 || v1 >= VF.size()) continue;
     auto [f, e] = vv2fe(v0, v1, mF, VF);
+    if (f < 0) continue;
     colors[f] = 2;
-    colors[FF(f, e)] = 2;
+    if (FF(f, e) >= 0) colors[FF(f, e)] = 2;
   }
 
   auto feature_fe = RowMati(mF.rows(), 3);
@@ -521,6 +564,10 @@ std::tuple<RowMatd, RowMati, RowMati> prism::subdivide_feature_triangles(
   auto sub_features = std::vector<Eigen::RowVector2i>(feature_edges.rows());
   for (auto e = 0; e < feature_edges.rows(); e++) {
     auto v0 = feature_edges(e, 0), v1 = feature_edges(e, 1);
+    if (v0 < 0 || v0 >= VF.size() || v1 < 0 || v1 >= VF.size()) {
+      spdlog::error("Subdivide Feature Triangles Error: endpoint range");
+      exit(1);
+    }
     auto [f, j] = vv2fe(v0, v1, mF, VF);
     if (f == -1) {
       spdlog::warn("fe[e] {}", feature_edges.row(e));
@@ -557,12 +604,12 @@ std::tuple<RowMatd, RowMati, RowMati> prism::subdivide_feature_triangles(
       }
       return -1;
     }(i);
-    assert(e != -1);
+    if (e == -1) continue;
 
     int ux = V.size();
     V.push_back((V[F[i][e]] + V[F[i][(e + 1) % 3]]) / 2);
     edge_vert(i, e) = ux;
-    edge_vert(FF(i, e), FFi(i, e)) = ux;
+    if (FF(i, e) >= 0) edge_vert(FF(i, e), FFi(i, e)) = ux;
     auto v0 = mF(i, e), v1 = mF(i, (e + 1) % 3), v2 = mF(i, (e + 2) % 3);
     F.emplace_back(Vec3i{v0, ux, v2});
     F.emplace_back(Vec3i{v1, v2, ux});
@@ -575,7 +622,8 @@ std::tuple<RowMatd, RowMati, RowMati> prism::subdivide_feature_triangles(
     if (colors[f] != 2) continue;
     for (auto e = 0; e < 3; e++) {
       if (edge_vert(f, e) == -1) {  // un-assigned
-        edge_vert(f, e) = edge_vert(FF(f, e), FFi(f, e)) = V.size();
+        edge_vert(f, e) = V.size();
+        if (FF(f, e) >= 0) edge_vert(FF(f, e), FFi(f, e)) = V.size();
         V.push_back((V[mF(f, e)] + V[mF(f, (e + 1) % 3)]) / 2);
       }
       feature_splitter(f, e, mF(f, e), edge_vert(f, e), mF(f, (e + 1) % 3));
@@ -589,9 +637,11 @@ std::tuple<RowMatd, RowMati, RowMati> prism::subdivide_feature_triangles(
     for (auto ii = 0; ii < 4; ii++) face_parent.emplace_back(face_parent[f]);
   }  // insert red faces
 
-  for (int f = 0, freal = 0; f < colors.size();
-       f++)               // organize and fill to the front.
+  // Backwards swap-remove (same bug as extraction): forwards iteration
+  // skips the swapped-in face and can index past the shrunk vectors.
+  for (int f = int(colors.size()) - 1; f >= 0; f--)
     if (colors[f] > 0) {  // removed
+      if (f >= F.size() || f >= face_parent.size()) continue;
       F[f] = F.back();
       F.pop_back();
       face_parent[f] = face_parent.back();
@@ -611,10 +661,13 @@ std::tuple<RowMatd, RowMati, RowMati> prism::subdivide_feature_triangles(
   sub_features.erase(std::unique(sub_features.begin(), sub_features.end()),
                      sub_features.end());
 
-  return std::tuple(RowMatd(Eigen::Map<RowMatd>(V[0].data(), V.size(), 3)),
-                    RowMati(Eigen::Map<RowMati>(F[0].data(), F.size(), 3)),
-                    RowMati(Eigen::Map<RowMati>(sub_features[0].data(),
-                                                sub_features.size(), 2)));
+  RowMatd outV;
+  RowMati outF, outE;
+  vec2eigen(V, outV);
+  vec2eigen(F, outF);
+  vec2eigen(sub_features, outE);
+  if (outE.cols() != 2) outE.resize(sub_features.size(), 2);
+  return std::tuple(outV, outF, outE);
 }
 
 #include <prism/local_operations/local_mesh_edit.hpp>
@@ -637,16 +690,21 @@ void prism::split_feature_ears(RowMatd &mV, RowMati &mF,
     verts_on_feat.insert(v0);
     verts_on_feat.insert(v1);
   }
-  for (auto f = 0; f < F.size(); f++) {
+  const auto orig_fnum = F.size();
+  for (auto f = 0; f < orig_fnum; f++) {
     for (auto e = 0; e < 3; e++) {
       auto v0 = F[f][e], v1 = F[f][(e + 1) % 3];
       if (v0 > v1) std::swap(v0, v1);
       if (edges_on_feat.find({v0, v1}) != edges_on_feat.end()) continue;
       if (verts_on_feat.find(v0) != verts_on_feat.end() &&
           verts_on_feat.find(v1) != verts_on_feat.end()) {
-        prism::edge_split(V.size(), F, FF, FFi, f, e);
+        // Capture the neighbour before the split rewrites FF; afterwards
+        // FF[f][e] is a newly appended face, not a face_parent index.
+        auto f1 = FF[f][e];
+        if (f1 < 0) continue;  // boundary edge cannot be split here
+        if (!prism::edge_split(V.size(), F, FF, FFi, f, e)) continue;
         face_parent.emplace_back(face_parent[f]);
-        face_parent.emplace_back(face_parent[FF[f][e]]);
+        face_parent.emplace_back(face_parent[f1]);
         V.push_back((V[v0] + V[v1]) / 2);
       }
     }

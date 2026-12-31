@@ -102,8 +102,9 @@ void python_export_spatial(py::module& m) {
     const Eigen::MatrixXi& F)->bool {
       std::vector<Vec3d> vecV;
       std::vector<Vec3i> vecF;
+      if (V.cols() != 3 || F.cols() != 3) return false;
       eigen2vec(V, vecV);
-      eigen2vec(V, vecV);
+      eigen2vec(F, vecF);
       auto pairs = prism::spatial_hash::self_intersections(vecV,vecF);
       return pairs.size() > 0;
     }, "use spatial hash for self intersection check", "V"_a, "F"_a);

@@ -291,7 +291,7 @@ int wildsplit_pass(PrismCage &pc, RemeshOptions &option) {
     }
   }
 
-  std::vector<int> rejections_steps(8, 0);
+  std::vector<int> rejections_steps(16, 0);
   int global_tick = 0;
   // pop
   while (!queue.empty()) {
@@ -356,7 +356,8 @@ int wildsplit_pass(PrismCage &pc, RemeshOptions &option) {
 
     if (flag != 0) {
       spdlog::trace("Split Attempt Failed {}-{} {}-{}", f0, e0, f1, e1);
-      rejections_steps[flag]++;
+      if (flag >= 0 && flag < int(rejections_steps.size()))
+        rejections_steps[flag]++;
       pc.base.pop_back();
       pc.mid.pop_back();
       pc.top.pop_back();

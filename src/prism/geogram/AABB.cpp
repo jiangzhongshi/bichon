@@ -28,6 +28,11 @@
 prism::geogram::AABB::AABB(const RowMatd &V, const RowMati &F, bool _enabled)
     : enabled(_enabled) {
   if (!enabled) return;
+  if (V.rows() == 0 || V.cols() != 3 || F.rows() == 0 || F.cols() != 3)
+    return;  // ptrs stay null; every query below guards on that
+  for (int i = 0; i < F.rows(); i++)
+    for (int j = 0; j < 3; j++)
+      if (F(i, j) < 0 || F(i, j) >= V.rows()) return;
 
   geo_polyhedron_ptr_ = std::make_unique<GEO::Mesh>();
   prism::geo::to_geogram_mesh(V, F, *geo_polyhedron_ptr_);
@@ -49,7 +54,7 @@ prism::geogram::AABB::AABB(const RowMatd &V, const RowMati &F, bool _enabled)
 
 bool prism::geogram::AABB::intersects_triangle(const std::array<Vec3d, 3> &P,
                                                bool use_freeze) const {
-  if (!enabled) return false;
+  if (!enabled || !geo_tree_ptr_ || !geo_polyhedron_ptr_) return false;
   using namespace GEO;
   Box in_box;
   for (int i = 0; i < 3; i++) {
@@ -114,7 +119,7 @@ bool prism::geogram::AABB::segment_query(const Vec3d &start, const Vec3d &end,
                                          int &face_id,
                                          Vec3d &finalpoint) const {
   using K = ::CGAL::Exact_predicates_inexact_constructions_kernel;
-  if (!enabled) return false;
+  if (!enabled || !geo_tree_ptr_ || !geo_polyhedron_ptr_) return false;
   // returns the geogram index after reordering, and one need to map it back.
   K::Point_3 s(start[0], start[1], start[2]);
   K::Point_3 e(end[0], end[1], end[2]);
@@ -174,6 +179,7 @@ bool prism::geogram::AABB::segment_hit(const Vec3d &start, const Vec3d &end,
   int fid = -1;
   Vec3d finalpoint;
   if (!segment_query(start, end, fid, finalpoint)) return false;
+  if (fid < 0 || fid >= geo_face_ind.size()) return false;
   auto &pp = geo_polyhedron_ptr_;
   using namespace GEO;
   index_t c = pp->facets.corners_begin(fid);
@@ -184,9 +190,11 @@ bool prism::geogram::AABB::segment_hit(const Vec3d &start, const Vec3d &end,
   auto a0 = Geom::triangle_area(gp, p1, p2);
   auto a1 = Geom::triangle_area(gp, p2, p0);
   auto a2 = Geom::triangle_area(gp, p0, p1);
-  assert(abs(Geom::triangle_area(p0, p1, p2) - (a0 + a1 + a2)) < 1e-10);
-  hit.u = a1 / (a0 + a1 + a2);
-  hit.v = a2 / (a0 + a1 + a2);
+  const double area_sum = a0 + a1 + a2;
+  if (!(area_sum > 0) || !std::isfinite(area_sum)) return false;
+  if (fid < 0 || fid >= geo_face_ind.size()) return false;
+  hit.u = a1 / area_sum;
+  hit.v = a2 / area_sum;
   hit.id = geo_face_ind[fid];
   hit.gid = 0;
   return true;
@@ -195,7 +203,7 @@ bool prism::geogram::AABB::segment_hit(const Vec3d &start, const Vec3d &end,
 double prism::geogram::AABB::ray_length(const Vec3d &start, const Vec3d &dir,
                                         double max_step, int ignore_v) const {
   using K = CGAL::Exact_predicates_exact_constructions_kernel;
-  if (!enabled) return max_step;
+  if (!enabled || !geo_tree_ptr_ || !geo_polyhedron_ptr_) return max_step;
   // returns the geogram index after reordering, and one need to map it back.
   auto end = start + max_step * dir;
   K::Point_3 s(start[0], start[1], start[2]);
@@ -248,6 +256,7 @@ double prism::geogram::AABB::ray_length(const Vec3d &start, const Vec3d &dir,
 }
 
 bool prism::geogram::AABB::numerical_self_intersection(double tol) const {
+  if (!enabled || !geo_tree_ptr_ || !geo_polyhedron_ptr_) return false;
   // this function is oblivious to re-ordering (unless debugging), so no need to
   // include permutation in the regular code
   using K = CGAL::Exact_predicates_inexact_constructions_kernel;
@@ -345,6 +354,7 @@ bool prism::geogram::AABB::numerical_self_intersection(double tol) const {
 }
 
 bool prism::geogram::AABB::self_intersections(std::vector<std::pair<int,int>>& pairs) {
+  if (!enabled || !geo_tree_ptr_ || !geo_polyhedron_ptr_) return false;
   auto &pp = geo_polyhedron_ptr_;
   int fnum = geo_face_ind.size();
   using namespace GEO;

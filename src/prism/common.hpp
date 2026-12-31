@@ -2,7 +2,9 @@
 #define PRISM_COMMON_HPP
 
 #include <Eigen/Core>
+#include <algorithm>
 #include <array>
+#include <type_traits>
 #include <map>
 #include <set>
 #include <vector>
@@ -171,16 +173,26 @@ inline constexpr std::array<std::array<int, 2>, 9> PRISM_SIDES{
     {{0, 1}, {0, 2}, {0, 3}, {3, 4}, {3, 5}, {1, 4}, {2, 5}, {1, 2}, {4, 5}}};
 
 constexpr auto vec2eigen = [](const auto& vec, auto& mat) {
-  mat.resize(vec.size(), vec[0].size());
+  // Element type may be fixed-size (Vec3d/Vec3i/Vector2i: default-constructed
+  // probe reports its size) or dynamic (std::vector<int>/VectorXi: probe size
+  // 0, so an empty input yields a 0x0 matrix rather than dereferencing vec[0]).
+  using Elem = std::decay_t<decltype(vec[0])>;
+  const auto cols = vec.empty() ? Elem{}.size() : vec[0].size();
+  mat.resize(vec.size(), cols);
+  if (mat.size() > 0) mat.setZero();
   for (int i = 0; i < mat.rows(); i++) {
-    for (int j = 0; j < mat.cols(); j++) mat(i, j) = vec[i][j];
+    const auto n = std::min<decltype(cols)>(cols, vec[i].size());
+    for (int j = 0; j < n; j++) mat(i, j) = vec[i][j];
   }
 };
 
 constexpr auto eigen2vec = [](const auto& mat, auto& vec) {
+  using Elem = std::decay_t<decltype(vec[0])>;
+  const auto elem_size = Elem{}.size();
   vec.resize(mat.rows());
   for (int i = 0; i < vec.size(); i++)
-    for (int j = 0; j < mat.cols(); j++) vec[i][j] = mat(i, j);
+    for (int j = 0; j < elem_size; j++)
+      vec[i][j] = (j < mat.cols()) ? mat(i, j) : 0;
 };
 
 inline void put_in_unit_box(RowMatd& V) {

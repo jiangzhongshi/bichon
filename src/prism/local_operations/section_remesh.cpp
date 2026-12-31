@@ -394,7 +394,7 @@ int wildcollapse_pass(const PrismCage& pc,
     }
   }
 
-  std::vector<int> rejections_steps(6, 0);
+  std::vector<int> rejections_steps(16, 0);
   // pop
   int global_tick = 0;
   RowMati timestamp = RowMati::Zero(F.size(), 3);
@@ -436,7 +436,8 @@ int wildcollapse_pass(const PrismCage& pc,
     spdlog::trace("Attempt Collapse, {} {} pass: {}", f, e,
                   flag == 0 ? true : false);
     if (flag != 0) {
-      rejections_steps[flag]++;
+      if (flag >= 0 && flag < int(rejections_steps.size()))
+        rejections_steps[flag]++;
       // test the reverse
       std::swap(n0, n1);
       std::swap(f, f1);
@@ -524,7 +525,7 @@ void wildsplit_pass(const PrismCage& pc, const prism::geogram::AABB& base_tree,
     }
   }
 
-  std::array<int, 6> rejections_steps{0, 0, 0, 0, 0, 0};
+  std::array<int, 16> rejections_steps{};
   // pop
   while (!queue.empty()) {
     auto [l, f0, e0, u0, u1] = queue.top();
@@ -560,7 +561,8 @@ void wildsplit_pass(const PrismCage& pc, const prism::geogram::AABB& base_tree,
     if (flag != 0) {
       V.pop_back();
       spdlog::trace("Split Attempt Failed {}-{} {}-{}", f0, e0, f1, e1);
-      rejections_steps[flag]++;
+      if (flag >= 0 && flag < int(rejections_steps.size()))
+        rejections_steps[flag]++;
       continue;
     }
     prism::edge_split(V.size() - 1, F, FF, FFi, f0, e0);

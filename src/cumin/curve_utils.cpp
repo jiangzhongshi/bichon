@@ -200,7 +200,7 @@ std::tuple<RowMati, std::vector<std::pair<int, int>>, RowMati> upsampled_uv(
     for (int j = 0; j < 3; j++) {                 // through each vertex
       auto vid = F[i][j];
       auto it = vert_map.lower_bound(vid);
-      if (vert_map.empty() || it->first != vid) {
+      if (it == vert_map.end() || it->first != vid) {
         it = vert_map.emplace_hint(it, vid, indices.size());
         indices.emplace_back(i, vert_id[j]);
       }
@@ -256,7 +256,7 @@ bool elevated_positive(const std::vector<Vec3d> &base,
                        const std::vector<Vec3d> &top,
                        const std::vector<Vec3i> &nbF, bool recurse_check,
                        const std::vector<RowMatd> &local_cp) {
-  auto helper = prism::curve::magic_matrices();
+  auto &helper = prism::curve::magic_matrices();
   auto &tri15lag_from_tri10bern = helper.elev_lag_from_bern;
   auto &dxyz = helper.volume_data.vec_dxyz;
   auto tri4_cod = codecs_gen_id(helper.tri_order + 1, 2);

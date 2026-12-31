@@ -290,6 +290,7 @@ void prism::bevel_utils::edge_based_bevel(const RowMatd& V, const RowMati& F,
     for (auto e = 0; e < 3; e++) {
       if (marker(f, e) >= 0) continue;  // already marked
       auto f1 = TT(f, e), e1 = TTi(f, e);
+      if (f1 < 0) continue;  // boundary edge
       auto v0 = F(f, e), v1 = F(f, (e + 1) % 3);
       auto p = std::pair(std::min(v0, v1), std::max(v0, v1));
       if (feat_set.find(p) != feat_set.end()) continue;
@@ -350,7 +351,8 @@ void prism::bevel_utils::edge_based_bevel(const RowMatd& V, const RowMati& F,
         spdlog::debug("special bevel {}", f);
         auto f0_1 = TT(f, (e1 + 2) % 3);
         auto f2_1 = TT(f, (e1 + 1) % 3);
-        if (fn.dot(FN.row(f0_1)) < 0.1 || fn.dot(FN.row(f2_1))<0.1) {
+        if (f0_1 < 0 || f2_1 < 0 || fn.dot(FN.row(f0_1)) < 0.1 ||
+            fn.dot(FN.row(f2_1)) < 0.1) {
           auto vn1 = cnt++;
           auto bnd = std::array<int, 5>{vn1, v0, va, v1, v2};
           for (auto i = 0; i < bnd.size(); i++)
@@ -481,6 +483,7 @@ bool prism::bevel_utils::verify_edge_bevel(const RowMatd& V, const RowMati& F,
     for (auto e = 0; e < 3; e++) {
       if (marker(f, e) >= 0) continue;  // already marked
       auto f1 = TT(f, e), e1 = TTi(f, e);
+      if (f1 < 0) continue;  // boundary edge
       auto v0 = F(f, e), v1 = F(f, (e + 1) % 3);
       auto p = std::pair(std::min(v0, v1), std::max(v0, v1));
       if (feat_set.find(p) != feat_set.end()) continue;

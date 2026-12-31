@@ -232,13 +232,17 @@ bool shell_extraction(PrismCage& pc, bool base) {
       pc.F.emplace_back(face);
       for (int j = 0; j < 4; j++) pc.track_ref.push_back(pc.track_ref[i]);
     }  // insert red faces
-    for (int i = 0; i < colors.size(); i++) {
-      if (colors[i] > 0) {  // removed 
+    // Backwards: swap-removing forwards would move an unexamined face into
+    // slot i (never rechecked) and eventually index past the shrunk vectors.
+    for (int i = int(colors.size()) - 1; i >= 0; i--) {
+      if (colors[i] > 0) {  // removed
+        if (i >= pc.F.size() || i >= pc.track_ref.size()) continue;
         pc.F[i] = pc.F.back();
         pc.F.pop_back();
         pc.track_ref[i] = pc.track_ref.back();
         pc.track_ref.pop_back();
-        intersection_candidates[i] = true;
+        if (i < intersection_candidates.size())
+          intersection_candidates[i] = true;
       }
     }
 

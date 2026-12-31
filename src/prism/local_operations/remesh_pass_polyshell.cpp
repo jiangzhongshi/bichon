@@ -133,7 +133,7 @@ int prism::local::zig_collapse_pass(PrismCage &pc, RemeshOptions &option) {
   auto [FF, FFi] = prism::local::triangle_triangle_adjacency(F);
   std::vector<std::vector<int>> refVF, refVFi;
   igl::vertex_triangle_adjacency(pc.ref.V.rows(), pc.ref.F, refVF, refVFi);
-  std::vector<int> rejections_steps(10, 0);
+  std::vector<int> rejections_steps(16, 0);
   // pop
   int global_tick = 0;
   while (!queue.empty()) {
@@ -246,7 +246,8 @@ int prism::local::zig_collapse_pass(PrismCage &pc, RemeshOptions &option) {
       std::tie(pc.base[u1], pc.top[u1]) = recover_coordinates;
       meta_edges.erase(new_it);
       spdlog::trace("Rollback V");
-      rejections_steps[flag]++;
+      if (flag >= 0 && flag < int(rejections_steps.size()))
+        rejections_steps[flag]++;
       continue;
     }
 
@@ -312,7 +313,7 @@ int prism::local::zig_slide_pass(PrismCage &pc, RemeshOptions &option) {
   std::vector<std::vector<int>> VF, VFi;
   igl::vertex_triangle_adjacency(
       V.size(), Eigen::Map<RowMati>(F[0].data(), F.size(), 3), VF, VFi);
-  std::vector<int> rejections_steps(8, 0);
+  std::vector<int> rejections_steps(16, 0);
   for (auto vid : verts_on_feat) {
     auto nb = VF[vid], nbi = VFi[vid];
     // only do sth when two feature
@@ -388,7 +389,8 @@ int prism::local::zig_slide_pass(PrismCage &pc, RemeshOptions &option) {
     if (flag != 0) {
       rollback();
       spdlog::trace("Rollback V");
-      rejections_steps[flag]++;
+      if (flag >= 0 && flag < int(rejections_steps.size()))
+        rejections_steps[flag]++;
       continue;
     }
     spdlog::trace("Slide happening {}", vid);
@@ -430,7 +432,7 @@ int prism::local::zig_split_pass(PrismCage &pc,
   std::vector<std::vector<int>> VF, VFi;
   igl::vertex_triangle_adjacency(
       V.size(), Eigen::Map<RowMati>(F[0].data(), F.size(), 3), VF, VFi);
-  std::vector<int> rejections_steps(8, 0);
+  std::vector<int> rejections_steps(16, 0);
   int global_tick = 0;
   while (!queue.empty()) {
     auto [l, f0, e0, u0, u1] = queue.top();
@@ -516,7 +518,8 @@ int prism::local::zig_split_pass(PrismCage &pc,
     if (flag != 0) {
       rollback();
       spdlog::trace("Rollback V");
-      rejections_steps[flag]++;
+      if (flag >= 0 && flag < int(rejections_steps.size()))
+        rejections_steps[flag]++;
       continue;
     }
     spdlog::trace("Feature split happening {} {}", u0, u1);
@@ -566,7 +569,7 @@ int prism::local::zig_comb_pass(PrismCage &pc,
     return std::move(v2fe);
   }(F);
 
-  auto rejections_steps = std::vector<int>(10, 0);
+  auto rejections_steps = std::vector<int>(16, 0);
   for (auto [m, c_segs] : meta_edges) { // iterate over edges
     auto [v0, v1] = m;
     auto [f, e] = vv2fe.at({v0, v1});
@@ -641,7 +644,8 @@ int prism::local::zig_comb_pass(PrismCage &pc,
     if (flag != 0) {
       spdlog::trace("Rollback pc.zig_base/top");
       rollback();
-      rejections_steps[flag]++;
+      if (flag >= 0 && flag < int(rejections_steps.size()))
+        rejections_steps[flag]++;
       continue;
     }
     spdlog::trace("Comb happening {} {}", v0, v1);

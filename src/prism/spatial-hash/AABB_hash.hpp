@@ -1,5 +1,6 @@
 #ifndef PRISM_SPATIAL_HASH_AABB_HASH
 #define PRISM_SPATIAL_HASH_AABB_HASH
+#include <cmath>
 #include <list>
 #include <memory>
 #include <set>
@@ -31,7 +32,20 @@ using HashPtr =
 struct HashGrid {
   HashGrid(const Vec3d &lower, const Vec3d &upper, double cell)
       : m_domain_min(lower), m_domain_max(upper), m_cell_size(cell) {
-    m_grid_size = int(std::ceil((upper - lower).maxCoeff() / m_cell_size));
+    // Guard a non-positive/non-finite cell and cap the grid resolution: a
+    // larger cell only adds query candidates, it never drops any.
+    const double extent = (upper - lower).maxCoeff();
+    if (!(m_cell_size > 0) || !std::isfinite(m_cell_size))
+      m_cell_size = (extent > 0 && std::isfinite(extent)) ? extent : 1.0;
+    double cells = (extent > 0 && std::isfinite(extent))
+                       ? std::ceil(extent / m_cell_size)
+                       : 1.0;
+    if (!(cells >= 1) || !std::isfinite(cells)) cells = 1;
+    if (cells > 128) {
+      m_cell_size = extent / 128;
+      cells = 128;
+    }
+    m_grid_size = static_cast<size_t>(cells);
   };
   HashGrid(const std::vector<Vec3d> &V, const std::vector<Vec3i> &F,
            bool filled = true);

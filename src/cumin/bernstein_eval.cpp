@@ -3,14 +3,41 @@
 #include <spdlog/fmt/ostr.h>
 #include <spdlog/spdlog.h>
 
+#include <limits>
+#include <stdexcept>
+
 #include "curve_common.hpp"
 
+// Factorials are exact in 64-bit only up to 20!; reject anything beyond
+// (and negative orders/codec entries) instead of overflowing silently.
+constexpr int kMaxBernsteinOrder = 20;
+
+// Validate codecs and return their common order (row sum). Every entry must
+// lie in [0, order] so stored_powers[c] indexing is always in bounds.
+int validate_codecs(const RowMati& short_codecs, int expected_cols) {
+  if (short_codecs.rows() == 0 || short_codecs.cols() == 0 ||
+      (expected_cols > 0 && short_codecs.cols() != expected_cols))
+    throw std::invalid_argument("bernstein codecs shape");
+  int order = short_codecs.row(0).sum();
+  if (order < 0 || order > kMaxBernsteinOrder)
+    throw std::invalid_argument("bernstein order out of range");
+  for (int i = 0; i < short_codecs.rows(); i++) {
+    if (short_codecs.row(i).sum() != order)
+      throw std::invalid_argument("bernstein codec row sum mismatch");
+    for (int j = 0; j < short_codecs.cols(); j++)
+      if (short_codecs(i, j) < 0 || short_codecs(i, j) > order)
+        throw std::invalid_argument("bernstein codec entry out of range");
+  }
+  return order;
+}
+
 auto factorial = [](int n) {
+  if (n < 0 || n > kMaxBernsteinOrder)
+    throw std::invalid_argument("bernstein factorial order out of range");
   auto res = 1UL;
   for (int i = 1; i <= n; i++) {
     res *= i;
   }
-  assert(res > 0);
   return res;
 };
 
@@ -22,19 +49,27 @@ std::vector<int> multinomial_gen(int order, const RowMati& short_codecs) {
     for (int j = 0; j < short_codecs.cols(); j++) {
       r /= factorial(short_codecs(i, j));
     }
-    multinomial.emplace_back(r);
+    if (r > unsigned(std::numeric_limits<int>::max()))
+      throw std::invalid_argument("bernstein multinomial overflow");
+    multinomial.emplace_back(int(r));
   }
   return std::move(multinomial);
 };
 
 std::vector<Eigen::ArrayX4d> precompute_powers(int order, const Eigen::VectorXd& X, const Eigen::VectorXd& Y, const Eigen::VectorXd& Z) {
+  if (order < 0 || order > kMaxBernsteinOrder)
+    throw std::invalid_argument("bernstein order out of range");
+  if (X.size() != Y.size() || X.size() != Z.size())
+    throw std::invalid_argument("bernstein sample size mismatch");
   std::vector<Eigen::ArrayX4d> stored_powers(order + 1);
   stored_powers[0] = Eigen::ArrayX4d::Ones(X.size(), 4);
-  stored_powers[1] = Eigen::ArrayX4d::Ones(X.size(), 4);
-  stored_powers[1].col(0) -= (X + Y + Z).array();
-  stored_powers[1].col(1) = X;
-  stored_powers[1].col(2) = Y;
-  stored_powers[1].col(3) = Z;
+  if (order >= 1) {  // order == 0 has no stored_powers[1]
+    stored_powers[1] = Eigen::ArrayX4d::Ones(X.size(), 4);
+    stored_powers[1].col(0) -= (X + Y + Z).array();
+    stored_powers[1].col(1) = X;
+    stored_powers[1].col(2) = Y;
+    stored_powers[1].col(3) = Z;
+  }
   for (int i = 2; i < order + 1; i++) {
     stored_powers[i] = stored_powers[i - 1] * stored_powers[1];
   }
@@ -45,10 +80,9 @@ Eigen::ArrayXXd prism::curve::evaluate_bernstein(const Eigen::VectorXd& X,
                                                  const Eigen::VectorXd& Y,
                                                  const Eigen::VectorXd& Z,
                                                  const RowMati& short_codecs) {
-  assert((short_codecs.cols() == 4 || short_codecs.cols() == 3) &&
-         "use the fixed length version of codec");
-  int order = short_codecs(0, 0);
-  assert(order == short_codecs.maxCoeff() && "Short Codecs convention.");
+  if (short_codecs.cols() != 4 && short_codecs.cols() != 3)
+    throw std::invalid_argument("use the fixed length version of codec");
+  int order = validate_codecs(short_codecs, 0);
   auto multinomial = multinomial_gen(order, short_codecs);
 
   auto stored_powers = precompute_powers(order, X, Y, Z);
@@ -68,8 +102,7 @@ Eigen::ArrayXXd prism::curve::evaluate_bernstein(const Eigen::VectorXd& X,
 std::array<Eigen::ArrayXXd,3> prism::curve::evaluate_bernstein_derivative(
     const Eigen::VectorXd& X, const Eigen::VectorXd& Y,
     const Eigen::VectorXd& Z, const RowMati& short_codecs) {
-  assert(short_codecs.cols() == 4 && "use the fixed length bc version of codec");
-  int order = short_codecs.maxCoeff();
+  int order = validate_codecs(short_codecs, 4);
   auto multinomial = multinomial_gen(order, short_codecs);
 
   auto stored_powers = precompute_powers(order, X, Y, Z);
