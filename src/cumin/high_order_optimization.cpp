@@ -1644,11 +1644,12 @@ int edge_swapping(RowMatd &lagr, RowMati &p4T, double stop_energy) {
     // update
     std::vector<int> rm_v_ids;
     for (int t_id : t12_ids) {
-      int v1_id_k, v2_id_k;
+      int v1_id_k = -1, v2_id_k = -1;
       for (int k = 0; k < 4; k++) {
         if (tets[t_id][k] == v1_id) v1_id_k = k;
         if (tets[t_id][k] == v2_id) v2_id_k = k;
       }
+      if (v1_id_k < 0 || v2_id_k < 0) continue;
       for (int i = 0; i < codecs_o4.rows() - 1; i++) {
         if (codecs_o4(i, v1_id_k) != 0 && codecs_o4(i, v2_id_k) != 0) {
           v_is_removed[tets[t_id][i]] = true;

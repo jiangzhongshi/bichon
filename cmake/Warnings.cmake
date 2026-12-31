@@ -35,7 +35,8 @@ set(MY_FLAGS
 		-Werror=sequence-point
 		-Werror=return-type
 		-Werror=trigraphs
-		-Werror=array-bounds
+		# Eigen 3.3.7 + GCC>=12 false-positive in igl::upsample (emmintrin)
+		-Wno-error=array-bounds
 		-Werror=write-strings
 		-Werror=address
 		-Werror=int-to-pointer-cast
