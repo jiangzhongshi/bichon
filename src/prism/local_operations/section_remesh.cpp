@@ -807,7 +807,7 @@ void wildflip_pass(const PrismCage& pc, const prism::geogram::AABB& base_tree,
                                             track_ref, option.distortion_bound,
                                             f0, f1, e0, e1, v0, v1, new_tracks);
     if (flag > 0) {
-      rejection_steps[flag]++;
+      if (flag < int(rejection_steps.size())) rejection_steps[flag]++;
       continue;
     }
     std::vector<int> new_fid{f, f1};

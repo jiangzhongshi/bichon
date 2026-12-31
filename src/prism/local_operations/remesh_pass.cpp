@@ -217,7 +217,7 @@ void wildflip_pass(PrismCage &pc, const RemeshOptions &option) {
         local_cp);
 
     if (flag > 0) {
-      rejection_steps[flag]++;
+      if (flag < int(rejection_steps.size())) rejection_steps[flag]++;
       continue;
     }
 
