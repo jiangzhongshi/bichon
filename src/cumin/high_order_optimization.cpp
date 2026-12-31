@@ -109,7 +109,7 @@ auto mips_energy(const RowMatX3d &nodes, const std::vector<RowMatd> &dxyz,
   auto cnt = 0;
   for (auto &d : dxyz) {
     Eigen::Matrix<Scalar, 3, 3> jac = d * nodes;
-    if (jac.determinant() <= 0) {
+    if (!(jac.determinant() > 0)) {  // also rejects NaN
       return std::tuple(Scalar(1e100), grad);
     }
     // adjugate inverse (faster than generic inverse for 3x3)
