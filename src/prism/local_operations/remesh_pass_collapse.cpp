@@ -328,8 +328,8 @@ int prism::local::wildcollapse_pass(PrismCage &pc, RemeshOptions &option) {
     }
     spdlog::trace("Edge Collapsed {} {}", f, e);
     if (global_tick % 1000 == 0) {
-      int sum = 0;
-      for (auto v : F) sum += v[0] * v[1] * v[2];
+      long long sum = 0;
+      for (auto v : F) sum += 1LL * v[0] * v[1] * v[2];
       spdlog::info("{} F size {} checksum {}", global_tick,
                    F.size() - 2 * global_tick, sum);
     }
