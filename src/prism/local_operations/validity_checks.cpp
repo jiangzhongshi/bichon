@@ -68,10 +68,9 @@ bool dynamic_intersect_check(
     const std::vector<Vec3i> &tris, // proposed addition triangles
     const prism::HashGrid &grid) {
   spdlog::trace("In DIC 2x{}", tris.size());
-  std::set<int> removed(
-      vec_removed.begin(),
-      vec_removed.end()); // important, this has to be sorted or set for
-                          // std::difference to work
+  std::vector<int> removed(vec_removed.begin(), vec_removed.end());
+  std::sort(removed.begin(), removed.end());
+  removed.erase(std::unique(removed.begin(), removed.end()), removed.end());
   // Two triangles sharing >= 2 vertices are adjacent (or identical) and
   // are skipped. Sharing exactly one vertex does NOT make them safe:
   // they can still overlap away from that vertex. For that case use the
@@ -117,10 +116,23 @@ bool dynamic_intersect_check(
     std::set<int> candidates;
     grid.query(local.colwise().minCoeff(), local.colwise().maxCoeff(),
                candidates);
-    std::vector<int> result;
-    std::set_difference(candidates.begin(), candidates.end(), removed.begin(),
-                        removed.end(), std::back_inserter(result));
-    if (result.empty()) {
+    Vec3d fmin = local.colwise().minCoeff(), fmax = local.colwise().maxCoeff();
+    bool any_candidate = false;
+    for (auto c : candidates) { // candidate faces to test.
+      if (std::binary_search(removed.begin(), removed.end(), c)) continue;
+      any_candidate = true;
+      // AABB prune (exact): disjoint boxes cannot intersect.
+      Vec3d cmin = base[F[c][0]], cmax = base[F[c][0]];
+      for (int k = 1; k < 3; k++) {
+        cmin = cmin.cwiseMin(base[F[c][k]]);
+        cmax = cmax.cwiseMax(base[F[c][k]]);
+      }
+      if ((cmax.array() < fmin.array()).any() ||
+          (cmin.array() > fmax.array()).any())
+        continue;
+      if (intersection(base, F[c], f)) return false;
+    }
+    if (!any_candidate) {
       spdlog::trace("f {}", f);
       spdlog::trace("cand {}", candidates);
       spdlog::trace("removed {}", removed);
@@ -131,9 +143,6 @@ bool dynamic_intersect_check(
       spdlog::trace(
           "Empty candidate for spatial hash: this should not happen unless the "
           "triangle is isolated from its neighbor.");
-    }
-    for (auto c : result) { // candidate faces to test.
-      if (intersection(base, F[c], f)) return false;
     }
   }
   auto elapsed = timer.getElapsedTimeInMicroSec();
@@ -263,12 +272,25 @@ std::optional<std::vector<std::set<int>>> distort_check_trip(
     std::array<Vec3d, 3> base_vert{base[v0], base[v1], base[v2]};
     std::array<Vec3d, 3> mid_vert{mid[v0], mid[v1], mid[v2]};
     std::array<Vec3d, 3> top_vert{top[v0], top[v1], top[v2]};
+    Vec3d prism_min = base_vert[0], prism_max = base_vert[0];
+    for (auto &vv : base_vert) { prism_min = prism_min.cwiseMin(vv); prism_max = prism_max.cwiseMax(vv); }
+    for (auto &vv : mid_vert) { prism_min = prism_min.cwiseMin(vv); prism_max = prism_max.cwiseMax(vv); }
+    for (auto &vv : top_vert) { prism_min = prism_min.cwiseMin(vv); prism_max = prism_max.cwiseMax(vv); }
     spdlog::trace("checking tris{}: {}-{}-{}", i, v0, v1, v2);
     auto oct_type_bot = (v1 > v2);
     auto oct_type_top = (v1 > v2);
     for (auto t : combined_trackee) { // for every tracked original triangle.
       std::array<Vec3d, 3> ref_tri = {
           refV.row(refF(t, 0)), refV.row(refF(t, 1)), refV.row(refF(t, 2))};
+      // AABB prune (exact): disjoint boxes cannot intersect the prism,
+      // skip the octahedron/tripletetra predicates for far trackees.
+      {
+        Vec3d rmin = ref_tri[0].cwiseMin(ref_tri[1]).cwiseMin(ref_tri[2]);
+        Vec3d rmax = ref_tri[0].cwiseMax(ref_tri[1]).cwiseMax(ref_tri[2]);
+        if ((rmax.array() < prism_min.array()).any() ||
+            (rmin.array() > prism_max.array()).any())
+          continue;
+      }
       bool intersected_prism = false;
       auto ri = [&mid_vert, &ref_tri]() {
         for (int ri = 0; ri < 3; ri++)
@@ -402,24 +424,29 @@ distort_check(const std::vector<Vec3d> &base,
     std::array<Vec3d, 3> base_vert{base[v0], base[v1], base[v2]};
     std::array<Vec3d, 3> mid_vert{mid[v0], mid[v1], mid[v2]};
     std::array<Vec3d, 3> top_vert{top[v0], top[v1], top[v2]};
+    Vec3d prism_min = base_vert[0], prism_max = base_vert[0];
+    for (auto &vv : base_vert) { prism_min = prism_min.cwiseMin(vv); prism_max = prism_max.cwiseMax(vv); }
+    for (auto &vv : mid_vert) { prism_min = prism_min.cwiseMin(vv); prism_max = prism_max.cwiseMax(vv); }
+    for (auto &vv : top_vert) { prism_min = prism_min.cwiseMin(vv); prism_max = prism_max.cwiseMax(vv); }
     std::array<bool, 3> oct_type_bot, oct_type_top;
     prism::determine_convex_octahedron(base_vert, mid_vert, oct_type_bot,
                                        num_freeze > v0);
-    if (prism::octa_convexity(base_vert, mid_vert, oct_type_bot) == false) {
-      spdlog::trace("non convex bot octahedron");
-      // return {};
-    }
     prism::determine_convex_octahedron(mid_vert, top_vert, oct_type_top,
                                        num_freeze > v0);
-    if (prism::octa_convexity(mid_vert, top_vert, oct_type_top) == false) {
-      spdlog::trace("non convex top octahedron");
-      // return {};
-    }
 
     spdlog::trace("checking tris{}: {}-{}-{}", i, v0, v1, v2);
     for (auto t : combined_trackee) { // for every tracked original triangle.
       std::array<Vec3d, 3> ref_tri = {
           refV.row(refF(t, 0)), refV.row(refF(t, 1)), refV.row(refF(t, 2))};
+      // AABB prune (exact): disjoint boxes cannot intersect the prism,
+      // skip the octahedron/tripletetra predicates for far trackees.
+      {
+        Vec3d rmin = ref_tri[0].cwiseMin(ref_tri[1]).cwiseMin(ref_tri[2]);
+        Vec3d rmax = ref_tri[0].cwiseMax(ref_tri[1]).cwiseMax(ref_tri[2]);
+        if ((rmax.array() < prism_min.array()).any() ||
+            (rmin.array() > prism_max.array()).any())
+          continue;
+      }
       bool intersected_prism = false;
       auto ri = [&mid_vert, &ref_tri]() {
         for (int ri = 0; ri < 3; ri++)

@@ -716,7 +716,11 @@ int feature_and_curve(std::string filename, std::string fgname,
   option.target_thickness = shell_cf["target_thickness"].get<double>();
   option.curve_recurse_check = curve_cf["recursive_check"].get<bool>();
 
-  spdlog::enable_backtrace(100);
+  // Backtrace forces spdlog to fully format every trace call (even at info
+  // level) and mutex-copy it into a ring buffer -- a major shell-stage cost
+  // for zero functional benefit in production runs. Keep it for debug runs.
+  if (spdlog::should_log(spdlog::level::debug))
+    spdlog::enable_backtrace(100);
   option.collapse_quality_threshold = 30;
   option.collapse_valence_threshold = 10;
   option.parallel = false;

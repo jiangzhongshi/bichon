@@ -53,34 +53,51 @@ void prism::determine_convex_octahedron(const std::array<Vec3d, 3>& base,
 #include <CGAL/Exact_predicates_inexact_constructions_kernel.h>
 #include <spdlog/spdlog.h>
 
-std::vector<Vec3i> oct_faces_from_type(const std::array<bool, 3>& oct_type,
-                                       bool degenerate) {
-  std::vector<Vec3i> oct_faces;
-  oct_faces.reserve(8);
-  oct_faces.push_back(Vec3i{0, 2, 1});  // bottom
-  oct_faces.push_back(Vec3i{3, 4, 5});  // top
-  for (short i = 0; i < 3; i++) {
-    short i1 = (i + 1) % 3;
-    if (oct_type[i]) {
-      // 0 1 3, 1 4 3
-      oct_faces.push_back(Vec3i{i, i1, i + 3});
-      oct_faces.push_back(Vec3i{i1, i1 + 3, i + 3});
-    } else {
-      // 0 4 3, 0 1 4
-      oct_faces.push_back(Vec3i{i, i1 + 3, i + 3});
-      oct_faces.push_back(Vec3i{i, i1, i1 + 3});
-    }
-  }
-  if (degenerate) {
-    oct_faces.pop_back();
-    oct_faces.erase(oct_faces.begin() + 2);
-    for (auto&f:oct_faces) {
-      for (auto&v:f) {
-        if (v==3) v = 0;
+// Allocation-free face list: only 16 variants (3 oct_type bits x degenerate),
+// built once. Previously every octahedron test heap-allocated a vector.
+struct OctFaces {
+  std::array<Vec3i, 8> faces;
+  int n;
+  const Vec3i* begin() const { return faces.data(); }
+  const Vec3i* end() const { return faces.data() + n; }
+  const Vec3i& operator[](int i) const { return faces[i]; }
+};
+OctFaces oct_faces_from_type(const std::array<bool, 3>& oct_type,
+                             bool degenerate) {
+  static const std::array<OctFaces, 16> table = [] {
+    std::array<OctFaces, 16> t{};
+    for (int mask = 0; mask < 8; mask++)
+      for (int deg = 0; deg < 2; deg++) {
+        std::vector<Vec3i> f;
+        f.push_back(Vec3i{0, 2, 1});
+        f.push_back(Vec3i{3, 4, 5});
+        for (short i = 0; i < 3; i++) {
+          short i1 = (i + 1) % 3;
+          if (mask & (1 << i)) {
+            f.push_back(Vec3i{i, i1, i + 3});
+            f.push_back(Vec3i{i1, i1 + 3, i + 3});
+          } else {
+            f.push_back(Vec3i{i, i1 + 3, i + 3});
+            f.push_back(Vec3i{i, i1, i1 + 3});
+          }
+        }
+        if (deg) {
+          f.pop_back();
+          f.erase(f.begin() + 2);
+          for (auto& face : f)
+            for (auto& v : face)
+              if (v == 3) v = 0;
+        }
+        OctFaces o{};
+        o.n = int(f.size());
+        for (int i = 0; i < o.n; i++) o.faces[i] = f[i];
+        t[mask + 8 * deg] = o;
       }
-    }
-  }
-  return std::move(oct_faces);
+    return t;
+  }();
+  int mask = (oct_type[0] ? 1 : 0) | (oct_type[1] ? 2 : 0) |
+             (oct_type[2] ? 4 : 0);
+  return table[mask + (degenerate ? 8 : 0)];
 }
 
 bool prism::octa_convexity(const std::array<Vec3d, 3>& base,

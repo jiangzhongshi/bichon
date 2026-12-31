@@ -132,8 +132,9 @@ int smooth_single(PrismCage &pc, int vid,
 
   if (true) {  // project onto reference
     std::set<int> total_trackee;
-    for (auto f : VF[vid])
-      total_trackee.insert(pc.track_ref[f].begin(), pc.track_ref[f].end());
+    if (!pc.ref.aabb->enabled)  // query() only uses it in that branch
+      for (auto f : VF[vid])
+        total_trackee.insert(pc.track_ref[f].begin(), pc.track_ref[f].end());
     std::optional<Vec3d> mid_intersect;
     for (int i = 0; i < 20; i++) {
       mid_intersect = query(relocations[0], relocations[2], total_trackee);
