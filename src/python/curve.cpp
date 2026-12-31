@@ -66,7 +66,7 @@ void python_export_curve(py::module &m) {
         }
         auto order = find_order_tri(lagcp.rows()) - 1;
         spdlog::trace("triangle order {}", order);
-        auto helper =
+        auto &helper =
             prism::curve::magic_matrices(order, 3);
         auto &tri15lag_from_tri10bern = helper.elev_lag_from_bern;
         auto &dxyz = helper.volume_data.vec_dxyz;

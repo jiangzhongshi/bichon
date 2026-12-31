@@ -6,7 +6,6 @@
 #include <Eigen/Dense>
 #include <algorithm>
 #include <mutex>
-#include <deque>
 #include <shared_mutex>
 #include <tuple>
 
@@ -24,68 +23,51 @@ inline const RowMati sub_verts = (RowMati(10, 2) << 0, 0, 1, 1, 2, 2, 3, 3, 0,
 bool prism::curve::tetrahedron_recursive_positive_check(
     const Eigen::VectorXd& input_cp, const RowMatd& bern_from_lag,
     const Eigen::MatrixX4i& short_codecs) {
-  const int max_level = 3;
-  int num_cp = input_cp.size();
-  auto order = short_codecs(0, 0);
+  // Exact collapse of the original BFS subdivision. In the original code
+  // the level sentinel returned false at max_level before checking for an
+  // empty queue, so depth-2 nodes could never produce acceptance: the
+  // predicate was exactly
+  //   lag_root > 0 AND (bern_root > 0 OR all 8 children have
+  //                      lag_child > 0 AND bern_child > 0).
+  // This version computes that directly: no queue, no duplicate root
+  // Bernstein matvec (bern_cp at the root was inp_bern), and the 8
+  // subdivision basis matrices (geometry-independent) are cached.
+  if (input_cp.minCoeff() <= 0) return false;
+  Eigen::VectorXd inp_bern = bern_from_lag * input_cp;
+  if (inp_bern.minCoeff() > 0) return true;
 
-  std::deque<std::tuple<RowMatd, Eigen::VectorXd>> q;
-  int level_count = 0;
-  q.emplace_back((RowMatd(4, 3) << 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1).finished(),
-          Eigen::VectorXd(input_cp));
-
-  RowMatd inp_bern = bern_from_lag * input_cp;
-
-  q.emplace_back(RowMatd(), Eigen::VectorXd());
-  while (!q.empty()) {
-    spdlog::trace("level {}. size {}", level_count, q.size());
-    auto [std_vert_pos, lag_cp] = std::move(q.front());
-    q.pop_front();
-    if (std_vert_pos.size() == 0) {
-      spdlog::trace("level indicator {}", level_count);
-      ++level_count;
-      if (level_count >= max_level) {
-        spdlog::trace("{} pass max level {}", level_count, max_level);
-        return false;  // empty indicator
-      }
-      if (q.empty()) return true;
-      q.emplace_back(RowMatd(), Eigen::VectorXd());
-      continue;
-    }
-    if (lag_cp.minCoeff() <= 0) {
-      spdlog::trace("lag negative {}: {}", level_count, lag_cp.minCoeff());
-      return false;  // Lagrange Negative -> must negative
-    }
-    Eigen::VectorXd bern_cp = bern_from_lag * lag_cp;
-    if (bern_cp.minCoeff() > 0) {
-      spdlog::trace("Bern Positive {}", bern_cp.minCoeff());
-      continue;  // Bern Positive -> all positive
-    }
-
-    // subdivide
+  const int order = short_codecs(0, 0);
+  // Cache keyed by full codec content (thread_local: parallel_for callers).
+  thread_local Eigen::MatrixX4i cached_codecs;
+  thread_local std::array<RowMatd, 8> cached_basis;
+  if (cached_codecs.rows() != short_codecs.rows() ||
+      cached_codecs != short_codecs) {
+    RowMatd std_vert_pos(4, 3);
+    std_vert_pos << 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1;
     RowMatd sub_verts_pos(10, 3);
     for (int i = 0; i < sub_verts.rows(); i++) {
       sub_verts_pos.row(i) = (std_vert_pos.row(sub_verts(i, 0)) +
                               std_vert_pos.row(sub_verts(i, 1))) /
                              2;
     }
-    spdlog::trace("splitting {}", level_count);
-    for (auto ti = 0; ti < 8; ti++) {
+    for (int ti = 0; ti < 8; ti++) {
       auto t = sub_tetras.row(ti);
-      auto sub_tet_verts = RowMatd(4, 3);
+      RowMatd sub_tet_verts(4, 3);
       for (int j = 0; j < 4; j++)
         sub_tet_verts.row(j) = sub_verts_pos.row(t[j]);
       RowMatd sub_params = short_codecs.cast<double>() * sub_tet_verts / order;
-      auto basis_val =
+      cached_basis[ti] =
           prism::curve::evaluate_bernstein(sub_params.col(0), sub_params.col(1),
-                                           sub_params.col(2), short_codecs);
-      Eigen::VectorXd sub_lagr = basis_val.matrix() * inp_bern;
-      if (sub_lagr.minCoeff() <= 0) {
-        spdlog::trace("sub min {}", sub_lagr.minCoeff());
-        return false;
-      }
-      spdlog::trace("push {} {}", ti, sub_lagr.minCoeff());
-      q.emplace_back(std::move(sub_tet_verts), std::move(sub_lagr));
+                                           sub_params.col(2), short_codecs)
+              .matrix();
     }
+    cached_codecs = short_codecs;
+  }
+  for (int ti = 0; ti < 8; ti++) {
+    Eigen::VectorXd child_lag = cached_basis[ti] * inp_bern;
+    if (child_lag.minCoeff() <= 0) return false;
+    Eigen::VectorXd child_bern = bern_from_lag * child_lag;
+    if (child_bern.minCoeff() <= 0) return false;
   }
   return true;
 }
@@ -158,6 +140,7 @@ bool prism::curve::tetrahedron_inversion_check(
     lagr[i] = temp(0, 0) * (temp(1, 1) * temp(2, 2) - temp(1, 2) * temp(2, 1)) -
               temp(0, 1) * (temp(1, 0) * temp(2, 2) - temp(1, 2) * temp(2, 0)) +
               temp(0, 2) * (temp(1, 0) * temp(2, 1) - temp(1, 1) * temp(2, 0));
+    if (lagr[i] <= 0) return false;  // actual nonpositive Jacobian det
   }
   return prism::curve::tetrahedron_recursive_positive_check(
       lagr, bern_from_lagr_o9, codecs_o9);
