@@ -10,6 +10,9 @@
 
 #include <igl/igl_inline.h>
 #include <Eigen/Core>
+#include <cassert>
+#include <tuple>
+#include <utility>
 
 namespace igl
 {

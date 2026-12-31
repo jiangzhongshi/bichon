@@ -62,7 +62,7 @@ int attempt_split(
   new_tris[1][e1] = ux;
   new_tris[2][(e0 + 1) % 3] = ux;
   new_tris[3][(e1 + 1) % 3] = ux;
-  auto quality_before = max_quality_on_tris(base, mid, top, {F[f0], F[1]});
+  auto quality_before = max_quality_on_tris(base, mid, top, {F[f0], F[f1]});
   auto quality_after = max_quality_on_tris(base, mid, top, new_tris);
   spdlog::trace("Quality compare {} -> {}", quality_before, quality_after);
   if (std::isnan(quality_after) ||

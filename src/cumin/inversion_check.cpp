@@ -4,7 +4,11 @@
 #include <spdlog/spdlog.h>
 
 #include <Eigen/Dense>
+#include <algorithm>
+#include <mutex>
 #include <queue>
+#include <shared_mutex>
+#include <tuple>
 
 #include "bernstein_eval.hpp"
 #include "curve_utils.hpp"
@@ -103,20 +107,45 @@ bool prism::curve::tetrahedron_inversion_check(
   int high_order = codecs_o9(0, 0);
   assert(high_order == (order - 1) * 3);
   auto& helper = prism::curve::magic_matrices();
-  if (helper.inversion_helper.cache !=
-      high_order) {  // TODO: potentially not thread-safe
+  auto& inversion_helper = helper.inversion_helper;
+  auto compute_checker = [&]() {
     // 3v x 35b x 220s
-    auto r1 = prism::curve::evaluate_bernstein_derivative(
+    auto derivs = prism::curve::evaluate_bernstein_derivative(
         codecs_o9.col(1).cast<double>() / high_order,
         codecs_o9.col(2).cast<double>() / high_order,
         codecs_o9.col(3).cast<double>() / high_order, codecs_o4);
-    for (auto k = 0; k < 3; k++) {
-      helper.inversion_helper.bernstein_derivatives_checker[k] =
-          r1[k].matrix().transpose();
+    std::array<RowMatd, 3> checker;
+    for (auto k = 0; k < 3; k++)
+      checker[k] = derivs[k].matrix().transpose();
+    return checker;
+  };
+  // This check runs inside igl::parallel_for. Hold a shared lock while
+  // reading the cached checker; fill it under a unique lock on a miss.
+  std::array<RowMatd, 3> local_checker;
+  const std::array<RowMatd, 3>* checker_ptr = nullptr;
+  std::shared_lock<std::shared_mutex> read_lock(inversion_helper.mutex);
+  if (inversion_helper.cache == high_order) {
+    checker_ptr = &inversion_helper.bernstein_derivatives_checker;
+  } else {
+    read_lock.unlock();
+    {
+      std::unique_lock<std::shared_mutex> write_lock(inversion_helper.mutex);
+      if (inversion_helper.cache != high_order) {
+        inversion_helper.bernstein_derivatives_checker = compute_checker();
+        inversion_helper.cache = high_order;
+      }
     }
-    helper.inversion_helper.cache = high_order;
+    read_lock.lock();
+    if (inversion_helper.cache == high_order) {
+      checker_ptr = &inversion_helper.bernstein_derivatives_checker;
+    } else {
+      // A concurrent call for a different order refilled the cache;
+      // use a private copy rather than the wrong order's checker.
+      local_checker = compute_checker();
+      checker_ptr = &local_checker;
+    }
   }
-  auto& r1 = helper.inversion_helper.bernstein_derivatives_checker;
+  auto& r1 = *checker_ptr;
 
   RowMatd b_cp = bern_from_lagr_o4 * cp;
   // 3v x 220s x 3d

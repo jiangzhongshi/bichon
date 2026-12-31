@@ -340,7 +340,7 @@ int attempt_split(
   new_tris[1][e1] = ux;
   new_tris[2][(e0 + 1) % 3] = ux;
   new_tris[3][(e1 + 1) % 3] = ux;
-  auto quality_before = max_quality_on_tris(V, {F[f0], F[1]});
+  auto quality_before = max_quality_on_tris(V, {F[f0], F[f1]});
   auto quality_after = max_quality_on_tris(V, new_tris);
   spdlog::trace("Quality compare {} -> {}", quality_before, quality_after);
   if (std::isnan(quality_after) ||
@@ -707,8 +707,7 @@ void localsmooth_pass(const PrismCage& pc,
   }
 
   std::srand(0);
-  std::random_device rd;
-  std::mt19937 mtg(rd());
+  std::mt19937 mtg(0);  // fixed seed: deterministic group order
   for (auto& gr : groups) {
     std::shuffle(gr.begin(), gr.end(), mtg);
     igl::parallel_for(

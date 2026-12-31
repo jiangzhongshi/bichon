@@ -4,7 +4,16 @@
 #include <igl/list_to_matrix.h>
 #include <igl/matrix_to_list.h>
 
+#include <algorithm>
 #include <any>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <numeric>
+#include <shared_mutex>
+#include <stdexcept>
+#include <tuple>
+#include <utility>
 #include <highfive/H5Easy.hpp>
 #include <prism/common.hpp>
 #include <vector>
@@ -31,6 +40,10 @@ struct HelperTensors {
   struct InversionHelp {
     int cache = -1;
     std::array<RowMatd, 3> bernstein_derivatives_checker;
+    // Guards cache/checker: tetrahedron_inversion_check runs inside
+    // igl::parallel_for (vertex_star_smooth), so the lazy cache fill and
+    // concurrent reads must be synchronized.
+    mutable std::shared_mutex mutex;
   } inversion_helper;
   int tri_order = 3;
   int level = 3;
@@ -46,6 +59,11 @@ struct HelperTensors {
 };
 
 inline HelperTensors &magic_matrices(int tri_order = -1, int level = -1) {
+  // Serialize first-time initialization; callers may race here from
+  // parallel passes. The lock is only held for the pointer/parameter
+  // check, not for the caller's use of the tensors.
+  static std::mutex init_mutex;
+  std::lock_guard<std::mutex> lock(init_mutex);
   if (!HelperTensors::tensors_) {
     if (tri_order == -1) {
       throw std::runtime_error("HelperTensors::init(int tri_order, int level) must be called first");

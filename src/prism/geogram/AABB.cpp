@@ -131,9 +131,9 @@ bool prism::geogram::AABB::segment_query(const Vec3d &start, const Vec3d &end,
     in_box.xyz_min[i] = std::min({start[i], end[i]});
   }
   auto &pp = geo_polyhedron_ptr_;
-  auto action = [&finalpoint, &start, &end, &cgal_seg, &pp,
-                 &face_id](GEO::index_t f) {
-    if (face_id >= 0) return;
+  double best_dist_sq = std::numeric_limits<double>::infinity();
+  auto action = [&finalpoint, &start, &end, &cgal_seg, &pp, &face_id,
+                 &best_dist_sq](GEO::index_t f) {
     index_t c = pp->facets.corners_begin(f);
     const vec3 &p0 = Geom::mesh_vertex(*pp, pp->facet_corners.vertex(c));
     const vec3 &p1 = Geom::mesh_vertex(*pp, pp->facet_corners.vertex(c + 1));
@@ -148,16 +148,34 @@ bool prism::geogram::AABB::segment_query(const Vec3d &start, const Vec3d &end,
     K::Triangle_3 c_kt(cp0, cp1, cp2);
     auto inter = CGAL::intersection(c_kt, cgal_seg);
     if (inter) {
-      const K::Point_3 *point;
+      Vec3d candidate;
       if (inter.value().which() == 0) {
-        point = &boost::get<K::Point_3>((inter).value());
+        const K::Point_3 *point = &boost::get<K::Point_3>((inter).value());
+        candidate = Vec3d(CGAL::to_double(point->x()),
+                          CGAL::to_double(point->y()),
+                          CGAL::to_double(point->z()));
       } else {
-        point = &boost::get<K::Segment_3>((inter).value()).start();
+        // Coplanar overlap segment: nearest point on it to `start`.
+        const K::Segment_3 &seg = boost::get<K::Segment_3>((inter).value());
+        Vec3d a(CGAL::to_double(seg.start().x()),
+                CGAL::to_double(seg.start().y()),
+                CGAL::to_double(seg.start().z()));
+        Vec3d b(CGAL::to_double(seg.end().x()),
+                CGAL::to_double(seg.end().y()),
+                CGAL::to_double(seg.end().z()));
+        Vec3d ab = b - a;
+        double denom = ab.squaredNorm();
+        double t = denom > 0 ? std::clamp((start - a).dot(ab) / denom, 0., 1.)
+                             : 0.;
+        candidate = a + t * ab;
       }
-      finalpoint =
-          Vec3d(CGAL::to_double(point->x()), CGAL::to_double(point->y()),
-                CGAL::to_double(point->z()));
-      face_id = f;
+      // Keep the nearest hit to `start`, not the first one visited.
+      double dist_sq = (candidate - start).squaredNorm();
+      if (dist_sq < best_dist_sq) {
+        best_dist_sq = dist_sq;
+        finalpoint = candidate;
+        face_id = f;
+      }
     }
   };
   face_id = -1;

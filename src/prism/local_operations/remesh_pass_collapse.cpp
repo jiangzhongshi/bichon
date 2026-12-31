@@ -109,15 +109,15 @@ bool satisfy_link_condition(const std::vector<Vec3i> &F,
                             std::vector<std::pair<int, int>> &neighbor1) {
   auto f0 = f, e0 = e;
   auto f1 = FF[f0][e0], e1 = FFi[f0][e0];
-  auto u0 = F[f0][e0], u1 = F[f1][e1];
   if (f1 == -1) return false;  // no boundary here
+  auto u0 = F[f0][e0], u1 = F[f1][e1];
   assert(f1 != -1);
   assert(e1 != -1);
   assert(F[f1][(e1 + 1) % 3] == u0);
   // clockwise
   auto flag0 = prism::get_star_edges(F, FF, FFi, f0, e0, neighbor0);
   auto flag1 = prism::get_star_edges(F, FF, FFi, f1, e1, neighbor1);
-  if (!flag0) return false;
+  if (!flag0 || !flag1) return false;
   std::vector<int> nv0(neighbor0.size()), nv1(neighbor1.size());
   for (int i = 0; i < neighbor0.size(); i++) {
     auto [f, e] = neighbor0[i];

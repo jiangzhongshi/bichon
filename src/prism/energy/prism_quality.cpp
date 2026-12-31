@@ -5,7 +5,10 @@
 #include <spdlog/spdlog.h>
 
 #include <Eigen/Dense>
+#include <algorithm>
+#include <cmath>
 #include <iostream>
+#include <limits>
 #include <igl/polar_svd.h>
 
 DECLARE_DIFFSCALAR_BASE();
@@ -84,7 +87,7 @@ double prism_full_quality(const std::array<Vec3d, 6>& corners, const Eigen::RowV
     for (int i = 0; i < 12; i++) {
       Eigen::Matrix3d jac =
           dimscale.asDiagonal()*Eigen::Map<Eigen::Matrix3d>(jacobian.data() + 9 * i);
-      if (jac.determinant() <= 0)
+      if (!(jac.determinant() > 0))
         return std::numeric_limits<double>::infinity();
       auto invf2 = jac.inverse().cwiseAbs2().sum();
       auto frob2 = jac.cwiseAbs2().sum();
@@ -117,6 +120,10 @@ DScalar prism_full_quality(const std::array<Vec3d, 6>& corners, const Eigen::Row
     for (int i = 0; i < 12; i++) {
       Eigen::Matrix<DScalar,3,3> jac =
           dimscale.cast<DScalar>().asDiagonal()*Eigen::Map<Eigen::Matrix<DScalar, 3, 3>>(jacobian.data() + 9 * i);
+      if (jac.determinant().getValue() == 0) {
+        DiffScalarBase::setVariableCount(0);
+        return DScalar(std::numeric_limits<double>::infinity());
+      }
       auto invf2 = jac.inverse().cwiseAbs2().sum();
       auto frob2 = jac.cwiseAbs2().sum();
       quality += frob2 + invf2;
@@ -126,6 +133,12 @@ DScalar prism_full_quality(const std::array<Vec3d, 6>& corners, const Eigen::Row
     for (int i = 0; i < 12; i++) {
       Eigen::Matrix<DScalar,3,3> jac =
           dimscale.cast<DScalar>().asDiagonal()*Eigen::Map<Eigen::Matrix<DScalar, 3, 3>>(jacobian.data() + 9 * i);
+      // Inverted/degenerate tet: infinite quality, as in the double overload.
+      // !(x > 0) also rejects a NaN determinant.
+      if (!(jac.determinant().getValue() > 0)) {
+        DiffScalarBase::setVariableCount(0);
+        return DScalar(std::numeric_limits<double>::infinity());
+      }
       auto invf2 = jac.inverse().cwiseAbs2().sum();
       auto frob2 = jac.cwiseAbs2().sum();
       quality += frob2 * invf2;
@@ -159,6 +172,9 @@ double prism_one_ring_quality(const std::vector<Vec3d>& base,
 
     verts[v_id] += dir_base;
     verts[v_id + 3] += dir_top;
+    if (index >= static_cast<int>(areas.size()) || !(areas[index] > 0) ||
+        !(target_height > 0))
+      return std::numeric_limits<double>::infinity();
     Vec3d dimscale(1/sqrt(areas[index]),1/sqrt(areas[index]), 1/target_height);
     value += prism::energy::prism_full_quality(verts, dimscale, quality_type);
   }
@@ -202,6 +218,9 @@ std::tuple<double, Vec3d> prism_one_ring_quality(
       verts[i] = base[face[i]];
       verts[i + 3] = top[face[i]];
     }
+    if (index >= static_cast<int>(areas.size()) || !(areas[index] > 0) ||
+        !(target_height > 0))
+      return std::tuple(std::numeric_limits<double>::infinity(), grad);
     Vec3d dimscale(1/sqrt(areas[index]),1/sqrt(areas[index]), 1/target_height);
     if (v_with_grad != -1) {
       int v_id = nbi[index];
@@ -231,6 +250,7 @@ double triangle_quality(const std::array<Vec3d, 3>& vertices) {
   Eigen::Matrix2d jac = tri * ref.inverse();
   // auto invf2 = jac.inverse().cwiseAbs2().sum();
   auto det = jac.determinant();
+  if (!(det > 0)) return std::numeric_limits<double>::infinity();
   auto frob2 = jac.cwiseAbs2().sum();
   return frob2 / det;
 }
@@ -256,8 +276,14 @@ DScalar triangle_quality(const std::array<Vec3d, 3>& vertices,
   invref << 1, -1 / sqrt(3), 0, 2 / sqrt(3);
   Eigen::Matrix<DScalar, 2, 2> jac = tri * (invref).cast<DScalar>();
   auto det = jac.determinant();
+  if (!(det.getValue() > 0)) {
+    DiffScalarBase::setVariableCount(0);
+    return DScalar(std::numeric_limits<double>::infinity());
+  }
   auto frob2 = jac.cwiseAbs2().sum();
-  return frob2 / det;
+  auto quality = frob2 / det;
+  DiffScalarBase::setVariableCount(0);
+  return quality;
 }
 
 std::tuple<double, Vec3d> triangle_one_ring_quality(

@@ -72,27 +72,42 @@ bool dynamic_intersect_check(
       vec_removed.begin(),
       vec_removed.end()); // important, this has to be sorted or set for
                           // std::difference to work
-  constexpr auto share_vertex_id = [](const auto &Fc, auto &f) {
+  // Two triangles sharing >= 2 vertices are adjacent (or identical) and
+  // are skipped. Sharing exactly one vertex does NOT make them safe:
+  // they can still overlap away from that vertex. For that case use the
+  // reduced test (same as spatial-hash self_intersections and geogram
+  // AABB::self_intersections): the edge opposite the shared vertex of
+  // each triangle against the other triangle.
+  constexpr auto intersection = [](const auto &V, const auto &Fc,
+                                   const auto &f) {
+    int shared = 0, s0 = -1, s1 = -1;
     for (int i = 0; i < 3; i++)
       for (int j = 0; j < 3; j++)
-        if (Fc[i] == f[j])
-          return true;
-    return false; // TODO prove this complete, one vertex touch requires
-                  // reduced collision check.
-  };
-  constexpr auto intersection = [](const auto &V, const auto &Fc, auto &f) {
+        if (Fc[i] == f[j]) {
+          shared++;
+          s0 = i;
+          s1 = j;
+        }
+    if (shared >= 2) return false;
     auto &[p0, p1, p2] = Fc;
     auto &[q0, q1, q2] = f;
-    return prism::predicates::triangle_triangle_overlap({V[p0], V[p1], V[p2]},
-                                                        {V[q0], V[q1], V[q2]});
+    if (shared == 0)
+      return prism::predicates::triangle_triangle_overlap(
+          {V[p0], V[p1], V[p2]}, {V[q0], V[q1], V[q2]});
+    std::array<Vec3d, 3> tri0{V[p0], V[p1], V[p2]};
+    std::array<Vec3d, 3> tri1{V[q0], V[q1], V[q2]};
+    std::swap(tri0[0], tri0[s0]);
+    std::swap(tri1[0], tri1[s1]);
+    return prism::predicates::segment_triangle_overlap({tri0[1], tri0[2]},
+                                                       tri1) ||
+           prism::predicates::segment_triangle_overlap({tri1[1], tri1[2]},
+                                                       tri0);
   };
   igl::Timer timer;
   timer.start();
   for (int i = 0; i < tris.size(); i++) {
     for (int j = i + 1; j < tris.size(); j++) {
-      if ((!share_vertex_id(tris[i], tris[j])) &&
-          intersection(base, tris[i], tris[j]))
-        return false;
+      if (intersection(base, tris[i], tris[j])) return false;
     }
   }
   for (auto f : tris) {
@@ -118,8 +133,7 @@ bool dynamic_intersect_check(
           "triangle is isolated from its neighbor.");
     }
     for (auto c : result) { // candidate faces to test.
-      if ((!share_vertex_id(F[c], f)) && intersection(base, F[c], f))
-        return false;
+      if (intersection(base, F[c], f)) return false;
     }
   }
   auto elapsed = timer.getElapsedTimeInMicroSec();

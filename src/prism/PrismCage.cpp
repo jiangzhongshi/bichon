@@ -173,9 +173,13 @@ PrismCage::PrismCage(const RowMatd &vert, const RowMati &face,
     for (int j = 0; j < 3; j++) ref.F(i, j) = mt[j];
     for (auto c:  constraints_per_face[i]) {
       Vec3d m = constraints_points_bc.row(c);
-      // roll_shift_left
-      for (int j = 0; j < 3; j++)
-        constraints_points_bc(c,j) = m[(j+s)%3];
+      // mt[0] is original vertex `shift`; mt[1]/mt[2] are the following
+      // two vertices, swapped for type A. Permute the barycentrics the
+      // same way so each weight stays with its vertex. (This previously
+      // used the bool type flag `s` as if it were the shift.)
+      constraints_points_bc(c, 0) = m[shift];
+      constraints_points_bc(c, 1) = m[(shift + (s ? 2 : 1)) % 3];
+      constraints_points_bc(c, 2) = m[(shift + (s ? 1 : 2)) % 3];
       }
   }
 

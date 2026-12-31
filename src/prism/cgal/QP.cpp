@@ -1,4 +1,5 @@
 #include "QP.hpp"
+#include <cmath>
 
 #include <CGAL/QP_functions.h>
 #include <CGAL/QP_models.h>

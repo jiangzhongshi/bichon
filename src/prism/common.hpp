@@ -11,6 +11,18 @@
 #include <random>
 #include <set>
 #include <string>
+#include <cassert>
+#include <cmath>
+#include <cstdlib>
+#include <functional>
+#include <iterator>
+#include <limits>
+#include <memory>
+#include <numeric>
+#include <optional>
+#include <stdexcept>
+#include <tuple>
+#include <utility>
 #include <vector>
 /////////////////////////////////////////////
 // TypeDefs
@@ -236,8 +248,9 @@ constexpr auto set_minus = [](const auto& A, const auto& B, auto& C) {
                       std::inserter(C, C.begin()));
 };
 constexpr auto set_add_to = [](const auto& A, auto& B) {
-  std::merge(A.begin(), A.end(), B.begin(), B.end(),
-             std::inserter(B, B.begin()));
+  // B.insert, not std::merge into B itself: merge's output range must not
+  // overlap either input range, which the old form violated (UB).
+  B.insert(A.begin(), A.end());
 };
 
 #endif

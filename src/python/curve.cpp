@@ -3,6 +3,7 @@
 #include <pybind11/stl.h>
 
 #include <iostream>
+#include <stdexcept>
 #include <type_traits>
 ////////////////////////////////////////////////////////////////////////////////
 #include <igl/AABB.h>

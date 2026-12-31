@@ -17,6 +17,9 @@
 #include <stdexcept>
 #include <system_error>
 #include <utility>
+#include <algorithm>
+#include <limits>
+#include <thread>
 
 #include "cumin/curve_utils.hpp"
 #include "cumin/curve_validity.hpp"
@@ -418,7 +421,8 @@ void cutet_optim(RowMatd &lagr, RowMati &p4T, nlohmann::json config) {
       e.mean(), e.minCoeff(), e.maxCoeff(), e.size());
 
   // optimization
-  if (threadNum == -1) threadNum = 16;
+  if (threadNum == -1)
+    threadNum = std::max(1u, std::thread::hardware_concurrency());
   for (int pass = 1; pass <= passes; pass++) {
     spdlog::info("======== Optimization Pass {}/{} ========", pass, passes);
 
@@ -456,9 +460,11 @@ bool volume_stage(PrismCage &pc, std::vector<RowMatd> &complete_cp,
 
   RowMatd VN = mT - mB;
   for (auto i = 0; i < VN.rows(); i++) {
-    if (mT.row(i) == mB.row(i)) VN.row(i).setZero();
-    // stableNormalized keeps zero rows at zero instead of producing NaNs.
-    VN.row(i) = VN.row(i).stableNormalized();
+    // Zero (singular) rows must stay zero: normalized() would make them NaN.
+    if (mT.row(i) == mB.row(i) || !(VN.row(i).norm() > 0))
+      VN.row(i).setZero();
+    else
+      VN.row(i) = VN.row(i).stableNormalized();
   }
 
   if (!prism::cage_check::cage_is_positive(pc)) {
@@ -642,9 +648,9 @@ int feature_and_curve(std::string filename, std::string fgname,
             auto &children = face_map[f];
             Vec3d pos = eval_bc(oV, oF.row(f), bc);
 
-            Vec3d best_bc;
+            Vec3d best_bc = bc;
             auto nfid = -1;
-            auto best_error = 1.;
+            auto best_error = std::numeric_limits<double>::infinity();
             // lets rank them
             for (auto c : children) {
               Vec3d nbc;
@@ -662,7 +668,7 @@ int feature_and_curve(std::string filename, std::string fgname,
             if (best_error > 1e-5 || nfid == -1) {
               spdlog::critical("Constraints Points Re-assign.");
             }
-
+            if (nfid == -1) continue;  // keep original face/barycentrics
             points_fid[p] = nfid;
             points_bc.row(p) = best_bc;
           }

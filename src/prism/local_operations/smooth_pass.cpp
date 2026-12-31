@@ -7,6 +7,10 @@
 #include <spdlog/spdlog.h>
 #include <prism/energy/prism_quality.hpp>
 #include <algorithm>
+#include <cstdlib>
+#include <optional>
+#include <stdexcept>
+#include <tuple>
 #include <prism/energy/smoother_pillar.hpp>
 #include <prism/predicates/triangle_triangle_intersection.hpp>
 
@@ -229,8 +233,15 @@ void prism::local::localsmooth_pass(PrismCage &pc,
   spdlog::info("Smoothing: Group Count {}", groups.size());
 
   std::srand(0);
-  if (option.parallel && pc.top_grid != nullptr) {
-    spdlog::error("Multithread hashmap is not safe. Todo: move to TBB.");
+  // HashGrid query/update (dynamic_intersect_check / post_operation) is
+  // not thread-safe, so a parallel pass over a gridded cage must run
+  // serially instead of racing on the hash map.
+  const bool parallel =
+      option.parallel && pc.top_grid == nullptr && pc.base_grid == nullptr;
+  if (option.parallel && !parallel) {
+    spdlog::warn(
+        "HashGrid present: running smoothing serially (hash map is not "
+        "thread-safe).");
   }
   std::vector<int> stats(pc.mid.size(), 0);
   for (auto &gr : groups)
@@ -239,7 +250,7 @@ void prism::local::localsmooth_pass(PrismCage &pc,
         [&gr, &pc, &VF, &VFi, &option, &skip_flag, &stats](auto ii) {
           stats[gr[ii]] = smooth_single(pc, gr[ii], VF, VFi, option, skip_flag);
         },
-        size_t(option.parallel ? 1 : pc.mid.size()));
+        size_t(parallel ? 1 : pc.mid.size()));
   for (auto &gr : groups)
     igl::parallel_for(
         gr.size(),
@@ -248,9 +259,9 @@ void prism::local::localsmooth_pass(PrismCage &pc,
               smooth_prism(pc, gr[ii], VF, VFi, option, false, skip_flag);
           stats[gr[ii]] =
               smooth_prism(pc, gr[ii], VF, VFi, option, true, skip_flag);
-          
+
         },
-        size_t(option.parallel ? 1 : pc.mid.size()));
+        size_t(parallel ? 1 : pc.mid.size()));
 
   spdlog::info("Finished Smoothing");
   total_energy(pc.mid, pc.F);

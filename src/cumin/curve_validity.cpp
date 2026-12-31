@@ -15,7 +15,10 @@
 #include <spdlog/fmt/ostr.h>
 #include <spdlog/spdlog.h>
 
+#include <algorithm>
 #include <any>
+#include <cmath>
+#include <limits>
 #include <cumin/bernstein_eval.hpp>
 #include <highfive/H5Easy.hpp>
 #include <prism/intersections.hpp>
@@ -33,6 +36,7 @@
 
 auto compute_normals(const std::vector<RowMatd> &local_cp,
                      const std::array<RowMatd, 2> &duv_lv5) -> RowMatd {
+  if (local_cp.empty()) return RowMatd(0, 3);
   assert(duv_lv5[0].cols() == local_cp[0].rows());
   RowMatd cross = RowMatd::Zero(duv_lv5[0].rows() * local_cp.size(), 3);
   // spdlog::info("normal compute size: {} {}", cross.rows(), cross.cols());
@@ -45,7 +49,11 @@ auto compute_normals(const std::vector<RowMatd> &local_cp,
     MatdX3 dv = duv_lv5[1] * cp;
     for (int i = 0; i < r; i++) { // repeat 45
       cross.row(r * c + i) = du.row(i).cross(dv.row(i));
-      cross.row(r * c + i) /= cross.row(r * c + i).norm();
+      const double cross_norm = cross.row(r * c + i).norm();
+      if (cross_norm > 0)
+        cross.row(r * c + i) /= cross_norm;
+      else
+        cross.row(r * c + i).setZero();  // degenerate sample: zero, not NaN
     }
   }
   return std::move(cross);
@@ -53,6 +61,10 @@ auto compute_normals(const std::vector<RowMatd> &local_cp,
 
 void compute_amips(const std::vector<RowMatd> &local_cp,
                    const std::array<RowMatd, 2> &duv_lv5, RowMatd &amips) {
+  if (local_cp.empty()) {
+    amips.setZero(0, duv_lv5[0].rows());
+    return;
+  }
   assert(duv_lv5[0].cols() == local_cp[0].rows());
   amips.setZero(local_cp.size(), duv_lv5[0].rows());
   auto &du = duv_lv5[0], &dv = duv_lv5[1];
@@ -67,8 +79,16 @@ void compute_amips(const std::vector<RowMatd> &local_cp,
       auto e1 = du.row(i);
       auto e2 = dv.row(i);
       auto e1_len = e1.norm();
+      if (!(e1_len > 0)) {
+        amips(c, i) = std::numeric_limits<double>::infinity();
+        continue;
+      }
       auto e2_x = e1.dot(e2) / e1_len;
       auto e2_y = (e2 - e2_x * e1 / e1_len).norm();
+      if (!(e2_y > 0)) {
+        amips(c, i) = std::numeric_limits<double>::infinity();
+        continue;
+      }
       amips(c, i) = (std::pow(e1_len, 2) + std::pow(e2_x - e2_y / sqrt(3), 2) +
                      std::pow(e2_y, 2) * (4 / 3.)) /
                     (e1_len * 2 * e2_y / std::sqrt(3));
@@ -88,6 +108,12 @@ auto inverse_uv_transformer(Vec3d &uv, int poly_id, int oppo,
 };
 
 auto uv_transformer(Vec3d &uv, int oppo, const std::vector<double> &segs) {
+  // Output is in canonical slots: uv[0] is the opposite-vertex weight and
+  // uv[1]/uv[2] the segment-endpoint weights (see inverse_uv_transformer).
+  if (segs.size() < 2 || oppo < 0 || oppo > 2 || !uv.allFinite()) {
+    uv << 1, 0, 0;
+    return 0;
+  }
   assert(segs.front() == 0. && segs.back() == 1.);
   auto u = uv[(oppo + 1) % 3], v = uv[(oppo + 2) % 3];
   auto w = uv[oppo];
@@ -101,10 +127,11 @@ auto uv_transformer(Vec3d &uv, int oppo, const std::vector<double> &segs) {
     uv << w, u, 0;
     return 0;
   }
-  auto v_scale = v / (1 - w);
+  auto v_scale = std::clamp(v / (1 - w), 0., 1.);
   auto it1 = std::find_if(segs.begin(), segs.end(),
                           [v_scale](auto x) { return x >= v_scale; });
-  assert(it1 != segs.begin() && ("v should not be negative"));
+  if (it1 == segs.end()) it1 = std::prev(segs.end());
+  if (it1 == segs.begin()) it1 = std::next(segs.begin());
   auto it0 = std::prev(it1);
   auto a = *it0, b = *it1;
   assert(a < b);
@@ -123,12 +150,13 @@ auto zig_shell_sample_hit_with_uv_transform(
     const std::vector<Vec3d> &sp_uv, const std::set<int> &combined_track,
     std::vector<prism::Hit> &ray_hits) {
   auto f_to_list = std::vector<std::vector<int>>(nbF.size());
-  assert(sp_fid.back() < nbF.size() && "only local index");
+  ray_hits.assign(sp_fid.size(), prism::Hit{-1, -1, 0, 0, 0});
+  if (sp_fid.empty()) return;
   for (auto i = 0; i < sp_fid.size(); i++) {
     auto f = sp_fid[i];
+    if (f < 0 || f >= static_cast<int>(nbF.size())) continue;
     f_to_list[f].push_back(i);
   }
-  ray_hits.resize(sp_fid.size());
   std::vector<int> non_zig_shells;
   for (auto i = 0; i < nbF.size(); i++) {
     auto &f = nbF[i];
@@ -148,8 +176,12 @@ auto zig_shell_sample_hit_with_uv_transform(
       auto l0 = zig_tris[i][(4 - s) % 3], l1 = zig_tris[i][(5 - s) % 3];
       lens[i + 1] = lens[i] + (local_mid[l1] - local_mid[l0]).norm();
     }
-    for (auto &l : lens)
-      l /= lens.back();
+    if (lens.back() > 0) {
+      for (auto &l : lens) l /= lens.back();
+    } else {  // all segment points coincide: use uniform parameters
+      for (size_t li = 0; li < lens.size(); li++)
+        lens[li] = lens.size() > 1 ? double(li) / (lens.size() - 1) : 0.;
+    }
 
     auto &local_list = f_to_list[i];
     std::vector<int> zig_f;
@@ -272,13 +304,17 @@ constexpr auto valid_curving =
 
     for (int i = 0; i < ray_hits.size(); i++) {
       auto &hit = ray_hits[i];
+      if (hit.id < 0 || hit.id >= inpF.rows()) return false;
       auto v0 = inpF(hit.id, 0), v1 = inpF(hit.id, 1), v2 = inpF(hit.id, 2);
       auto u = hit.u, v = hit.v;
       ray_hit_pos.row(i) =
           inpV.row(v0) * (1 - u - v) + inpV.row(v1) * u + inpV.row(v2) * v;
       ray_hit_n.row(i) =
           refVN.row(v0) * (1 - u - v) + refVN.row(v1) * u + refVN.row(v2) * v;
-      ray_hit_n.row(i) /= ray_hit_n.row(i).norm();
+      if (ray_hit_n.row(i).norm() > 0)
+        ray_hit_n.row(i) = ray_hit_n.row(i).stableNormalized();
+      else
+        ray_hit_n.row(i).setZero();
     }
 
     RowMatd residual_in;
@@ -310,7 +346,7 @@ constexpr auto valid_curving =
               targ_cp[i].row(j) * alpha + linear_cp[i].row(j) * (1 - alpha);
         }
       }
-      if (!residual_test(targ_cp)) return false;
+      if (!residual_test(local_cp)) continue;  // retest the shrunk point
       if (prism::curve::elevated_positive(
               base, top, nbF,
               option.curve_recurse_check, local_cp)) {
@@ -322,9 +358,9 @@ constexpr auto valid_curving =
           assert(allnode_map.cols() == num_samples);
           for (int i = 0; i < allnode_map.rows(); i++) {
             for (int j = 0; j < allnode_map.cols(); j++) {
-              if (est_normals.row(i * num_samples + j)
-                      .dot(ray_hit_n.row(allnode_map(i, j))) <
-                  option.curve_normal_bound) {
+              if (!(est_normals.row(i * num_samples + j)
+                        .dot(ray_hit_n.row(allnode_map(i, j))) >=
+                    option.curve_normal_bound)) {
                 spdlog::debug("normal rejection: {}",
                               est_normals.row(i * num_samples + j)
                                   .dot(ray_hit_n.row(allnode_map(i, j))));
@@ -485,8 +521,13 @@ prism::curve::curve_func_handles(std::vector<RowMatd> &complete_cp,
               auto l0 = zig_tris[i][(4 - s) % 3], l1 = zig_tris[i][(5 - s) % 3];
               lens[i + 1] = lens[i] + (local_mid[l1] - local_mid[l0]).norm();
             }
-            for (auto &l : lens)
-              l /= lens.back();
+            if (lens.back() > 0) {
+              for (auto &l : lens) l /= lens.back();
+            } else {
+              for (size_t li = 0; li < lens.size(); li++)
+                lens[li] =
+                    lens.size() > 1 ? double(li) / (lens.size() - 1) : 0.;
+            }
             // spdlog::info("zigtris {}", zig_tris);
             for (auto pid = 0; pid < zig_tris.size(); pid++) {
               auto &z = zig_tris[pid];
